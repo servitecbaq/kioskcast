@@ -42,6 +42,20 @@ function hashPass(pass, salt) {
   return crypto.scryptSync(pass, salt, 64).toString('hex');
 }
 
+/**
+ * Arranque sin credencial: el portal no puede quedarse abierto a la LAN, así que se siembra
+ * `admin` / `admin` y `defaultPass` queda marcado hasta que se cambie desde dentro. La recuperación
+ * sigue siendo `--set-password`, que escribe la suya y borra el marcaje.
+ */
+let defaultPass = false;
+if (!auth) {
+  const salt = crypto.randomBytes(16).toString('hex');
+  auth = writeSettings({
+    auth: { user: 'admin', salt, hash: hashPass('admin', salt) }, defaultPass: true,
+  }).auth;
+  defaultPass = true;
+} else defaultPass = Boolean(readSettings().defaultPass);
+
 function passwordMatches(pass) {
   if (!auth || typeof pass !== 'string') return false;
   const mine = Buffer.from(auth.hash, 'hex');
@@ -93,10 +107,13 @@ function noteAttempt(ip, wrong) {
 
 /**
  * The TV talks to the hub with the shared `KIOSKCAST_TOKEN`, never with a browser session: those
- * routes stay open to the kiosk and the portal gate only covers the human pages.
+ * routes stay open to the kiosk and the portal gate only covers the human pages. `/img/` is open too
+ * because the login screen paints one of those illustrations before anybody has a session; the static
+ * handler below still confines every read to `public/`.
  */
 const TV_ROUTES = new Set(['/tv/register', '/tv/poll', '/tv/next', '/media']);
-const needsLogin = (p) => Boolean(auth) && !TV_ROUTES.has(p) && p !== '/login' && p !== '/logout';
+const needsLogin = (p) => Boolean(auth) && !TV_ROUTES.has(p) && p !== '/login' && p !== '/logout'
+  && !p.startsWith('/img/');
 
 /**
  * `node server.js --set-password [usuario]` asks for the password in the terminal and stores only its
@@ -109,7 +126,7 @@ if (process.argv.includes('--set-password')) {
   rl.close();
   if (pass.length < 8) { console.error('demasiado corta: ocho caracteres como mínimo'); process.exit(1); }
   const salt = crypto.randomBytes(16).toString('hex');
-  writeSettings({ auth: { user, salt, hash: hashPass(pass, salt) } });
+  writeSettings({ auth: { user, salt, hash: hashPass(pass, salt) }, defaultPass: false });
   console.log('guardado el hash en settings.json (la contraseña no se guarda).');
   process.exit(0);
 }
@@ -160,6 +177,13 @@ function redirect(res, to) {
 }
 
 const page = (name) => fs.readFileSync(path.join(UI, name), 'utf8');
+
+/** The portal's own static files: an SVG handed back as `text/plain` never paints. */
+const MIME = {
+  '.html': 'text/html; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png',
+  '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif',
+  '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
+};
 
 function readRaw(req) {
   return new Promise((resolve, reject) => {
@@ -411,6 +435,7 @@ const server = http.createServer(async (req, res) => {
       const now = Date.now();
       return send(res, 200, {
         mediaRoot, tokenRequired: Boolean(TOKEN), authOn: Boolean(auth),
+        defaultPass, portalUser: auth ? auth.user : '',
         logged: !auth || Boolean(userFromSession(req.headers.cookie)),
         tvs: [...tvs.values()].map((t) => ({
           id: t.id, name: t.name, device: t.device, model: t.model, ip: t.ip, watch: t.watch,
@@ -537,6 +562,39 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, { ok: true, groups });
     }
 
+    /**
+     * Cambio de contraseña desde el propio portal. Pide la actual aunque ya haya sesión: si alguien
+     * dejó la página abierta en un mostrador, esa sesión sola no sirve para quedarse con el hub.
+     * La cookie vieja se retira, así que los demás equipos vuelven a la pantalla de acceso.
+     */
+    if (p === '/api/password' && req.method === 'POST') {
+      if (!authorized(url)) return send(res, 401, { error: 'token' });
+      const user = userFromSession(req.headers.cookie);
+      if (!user) return send(res, 401, { error: 'sesión' });
+      const b = await readBody(req);
+      if (String(b.user || '').trim() !== auth.user) return send(res, 403, { error: 'el usuario no coincide' });
+      const current = String(b.current || '');
+      if (!passwordMatches(current)) {
+        const ip = req.socket.remoteAddress || '?';
+        noteAttempt(ip, true);
+        if (blocked(ip)) return send(res, 429, { error: 'demasiados intentos: espera cinco minutos' });
+        return send(res, 401, { error: 'la contraseña actual no es correcta' });
+      }
+      noteAttempt(req.socket.remoteAddress || '?', false);
+      const next = String(b.next || '');
+      if (next.length < 8) return send(res, 400, { error: 'ocho caracteres como mínimo para la nueva' });
+      if (next === current) return send(res, 400, { error: 'la nueva es igual a la actual' });
+      const salt = crypto.randomBytes(16).toString('hex');
+      auth = writeSettings({ auth: { user: auth.user, salt, hash: hashPass(next, salt) }, defaultPass: false }).auth;
+      defaultPass = false;
+      const found = /(?:^|;\s*)kioskcast_session=([^;]+)/.exec(req.headers.cookie || '');
+      if (found) revoked.add(decodeURIComponent(found[1]));
+      res.setHeader('Set-Cookie',
+        `${SESSION_COOKIE}=${sessionCookie(user)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${SESSION_MS / 1000}`);
+      console.log('contraseña del portal cambiada para', auth.user);
+      return send(res, 200, { ok: true });
+    }
+
     if (p === '/media') {
       if (!authorized(url)) return send(res, 401, { error: 'token' });
       const abs = mediaPath(url.searchParams.get('f') || '');
@@ -555,7 +613,7 @@ const server = http.createServer(async (req, res) => {
     const abs = path.resolve(UI, file.replace(/^[/\\]+/, ''));
     if (abs !== UI && !abs.startsWith(UI + path.sep)) return send(res, 403, { error: 'forbidden' });
     if (!fs.existsSync(abs)) return send(res, 404, { error: 'not found' });
-    return streamFile(req, res, abs, abs.endsWith('.html') ? 'text/html; charset=utf-8' : 'text/plain');
+    return streamFile(req, res, abs, MIME[path.extname(abs).toLowerCase()] || 'text/plain');
   } catch (e) {
     return send(res, 500, { error: String(e && e.message || e) });
   }

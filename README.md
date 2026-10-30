@@ -20,6 +20,14 @@ LEEME — es la copia que está en marcha en la tienda.
 está [CONTRIBUTING.md](CONTRIBUTING.md): el mapa de archivos, el protocolo hub ↔ TV, las invariantes
 que no deben tocarse sin un televisor delante y cómo probar los cambios.
 
+## La nube
+
+`cloud/` es el plano de control multi-tenant: cuentas, organizaciones y pantallas. **No sustituye al
+hub**: el hub sigue reproduciendo en la tienda y aguanta sin internet; la nube solo coordina. Cierra
+M0 (alta de organización, login, lista de pantallas) con API Fastify + Prisma/Postgres y una consola
+Next.js que usa los mismos tokens de color del portal. Arranque, pruebas y decisiones en
+[cloud/README.md](cloud/README.md).
+
 ## Requisitos
 
 - PC con Node 18 o superior, en la misma red que los TV.
@@ -50,15 +58,22 @@ Imprime la dirección del portal, p. ej. `http://192.168.40.87:8420`. Variables 
 
 En Windows, `arrancar-hub.bat` hace lo mismo con la ruta de ejemplo.
 
-## Dar de alta el portal (una sola vez)
+## El portal y su contraseña
+
+Un hub nuevo siembra `admin` / `admin` y lo marca como provisional: el portal **nunca** queda abierto a
+la LAN, pero mientras siga esa contraseña un aviso rojo recuerda cambiarla. Se cambia desde dentro, en
+*Cambiar contraseña* (pide la actual, ocho caracteres como mínimo, y retira las sesiones abiertas en
+otros equipos).
+
+Para poner la definitiva desde la terminal, o recuperar el acceso si se pierde:
 
 ```
 cd hub
-node server.js --set-password tuusuario
+node server.js --set-password admin
 ```
 
 Escribe la contraseña en la terminal: se guarda **solo su hash scrypt** en `hub/settings.json`, que
-está fuera del control de versiones. Sin credencial guardada el portal queda abierto a la LAN.
+está fuera del control de versiones. La contraseña no viaja en el código ni en el repo.
 
 ## Instalar la app en un TV
 
@@ -158,6 +173,11 @@ git ls-files hub/settings.json portable/hub/settings.json media/ portable/media/
 Debe salir vacío. Tampoco viaja el runtime del hub portable (`node.exe`, 90 MB, más las DLL del
 redistributable): se rehace como dice [CONTRIBUTING.md](CONTRIBUTING.md). La red de la tienda o la
 oficina donde corra el hub tiene que ser de confianza; si no lo es, arranca con `KIOSKCAST_TOKEN`.
+
+**Cambia `admin` / `admin` el primer día.** Es la siembra de arranque para que el portal no nazca
+abierto; mientras esté puesta, cualquier equipo de la red puede mandar a los televisores. El aviso del
+portal lo recuerda, y `KIOSKCAST_MDNS=0` en un hub de pruebas deja a los TVs reales fuera de peligro
+mientras tanto.
 
 ## Limitaciones conocidas
 

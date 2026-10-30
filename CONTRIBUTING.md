@@ -45,10 +45,12 @@ CONTRIBUTING.md         este documento
 arrancar-hub.bat        atajo Windows para hub/
 
 hub/
-  server.js             TODO el servidor:auth, portal, API, media, mDNS (~590 líneas)
+  server.js             TODO el servidor: auth, portal, API, media, mDNS (~650 líneas)
   package.json          ESM ("type": "module"), una sola dependencia: bonjour-service
   public/index.html     el portal (SPA sin framework: un fetch a /api/state y DOM)
   public/login.html     la página de acceso, servida por /login
+  public/img/           ilustraciones de unDraw (undraw.co) para los estados vacíos, con los colores del tema
+                        oscuro aplicados a mano: se editan ahí, no volviendo a descargarlas
   settings.json         CREADA EN ARRANQUE. Fuera del git. Ver §5.
 
 tv-app/
@@ -66,6 +68,12 @@ tv-app/
 apk/KioskCast.apk                 la última compilación publicada (se versiona a propósito)
 portable/                         la copia que se lleva en USB: el mismo hub + Node embebido
 portable/hub/server.js            DEBE IR CLON DE hub/server.js  → ver §10
+
+docs/producto/blueprint-saas.md   rumbo de producto para llevar el hub a SaaS: bench, arquitectura de
+                                  información, design system y stack. No es código ni afecta al arranque
+cloud/                            el plano de control multi-tenant (API + consola web). No lo toca el
+                                  hub: se arranca aparte. Ver cloud/README.md
+.github/workflows/cloud-ci.yml    pruebas, tipos y build de cloud/ en cada push
 ```
 
 ---
@@ -110,8 +118,9 @@ En esta máquina el JDK y el SDK se montaron con `winget install Microsoft.OpenJ
 ## 4. Protocolo hub ↔ TV
 
 Es todo HTTP/1.1 con JSON en el cuerpo. Cuatro rutas, y **esas cuatro son las únicas abiertas a la
-LAN**: `TV_ROUTES` en `hub/server.js:98`. El resto (el portal y todo `/api/*`) exige sesión iniciada
-si hay credencial guardada, y además el token si `KIOSKCAST_TOKEN` está activo.
+LAN**: `TV_ROUTES` en `hub/server.js:112`. El resto (el portal y todo `/api/*`) exige sesión iniciada —
+el hub siempre tiene credencial, sembrada si no la había— y además el token si `KIOSKCAST_TOKEN` está
+activo.
 
 | Ruta | Método | Quién | Qué |
 | --- | --- | --- | --- |
@@ -158,10 +167,11 @@ No hay base de datos. El estado se reparte así, y es la pregunta más frecuente
 | Dato | Dónde | Sobrevive a |
 | --- | --- | --- |
 | Usuario, salt y hash de la contraseña | `hub/settings.json` (`auth`) | reinicios del hub. **Nunca al git** |
+| Marcaje de contraseña provisional (`admin` / `admin`) | `settings.json` (`defaultPass`), se siembra si no hay `auth` | reinicios; lo borra el cambio desde el portal o `--set-password` |
 | Secreto para firmar la cookie de sesión | `settings.json` (`secret`), se genera solo | reinicios. Borrarlo invalida las sesiones abiertas |
 | Carpeta de recursos elegida | `settings.json` (`media`) | reinicios, **no** a otro PC: es una ruta absoluta |
 | Nombres y grupos del portal | `settings.json` (`labels`, `groups`) | reinicios |
-| Bucle en marcha (lista y cursor) | memoria del proceso (`tv.loop`, `server.js:288`) | nada: al reiniciar el hub hay que volver a montarlo |
+| Bucle en marcha (lista y cursor) | memoria del proceso (`tv.loop`, `server.js:309`) | nada: al reiniciar el hub hay que volver a montarlo |
 | Cola de comandos pendientes | memoria (`tv.queue`) | nada |
 | IP del hub conocida / fijada, token, vigía armado | `SharedPreferences "kiosk"` en el TV | reinicios del TV; se pierde con `pm clear` |
 
@@ -176,7 +186,7 @@ reparación limpia: el hub vuelve al defecto y se re-anuncia.
 Esto es conocimiento que no se deduce leyendo el código; cada punto se pagó con horas de diagnóstico
 sobre equipos concretos.
 
-1. **El anuncio mDNS lleva `host: <equipo>.local`** (`server.js:574`). Sin el sufijo `.local`, Android
+1. **El anuncio mDNS lleva `host: <equipo>.local`** (`server.js:629`). Sin el sufijo `.local`, Android
    lee el PTR y el SRV, pregunta la dirección de un nombre sin punto (`DESKTOP-XXXX`) y no obtiene
    respuesta: el TV se queda en «buscando hubs» para siempre con `resolve fallido 3` en el log.
    `os.hostname()` en Windows viene pelado, de ahí el `.split('.')[0] + '.local'`.
@@ -220,11 +230,11 @@ sobre equipos concretos.
     un listener que ya está resolviendo, y el resolve compite contra el anuncio y sale
     `SERVICE_MISSING`: de ahí el reintento con respaldo creciente (`1500 ms * intento`, hasta 4).
 13. **El bucle lo consume el TV, lo guarda el hub.** `deliver()` empuja el primero y cada pieza terminada
-    pregunta `/tv/next` (`loopCmd`, `server.js:288`). Eso es lo que deja que un vídeo de tres minutos
+    pregunta `/tv/next` (`loopCmd`, `server.js:309`). Eso es lo que deja que un vídeo de tres minutos
     dure tres minutos en vez de cortar al `dwell`. No volver a un cron del lado del hub.
 14. **No hay comprobación de ruta rara en `/media` y debe seguir habiendo una.** `mediaPath()`
-    (`server.js:195`) devuelve `null` si la ruta resuelta escapa de `mediaRoot`, y el static del portal
-    hace la misma comprobación en `server.js:556`. Cualquier refactor que mueva el manejo de rutas tiene
+    (`server.js:216`) devuelve `null` si la ruta resuelta escapa de `mediaRoot`, y el static del portal
+    hace la misma comprobación en `server.js:611`. Cualquier refactor que mueva el manejo de rutas tiene
     que conservar las dos.
 15. **La contraseña nunca toca un archivo de texto claro ni la línea de comandos**: se lee con
     `readline` en `--set-password`, se guarda como `{user, salt, scrypt hash}` y se compara con
@@ -247,7 +257,7 @@ Están tomadas, no son accidentales. Cambiarlas requiere una razón del tamaño 
   directo. No hay build del frontend; editar el HTML y recargar es el flujo.
 - **El `Range` de `/media` es para el decodificador del TV**, no para seeks del usuario: `VideoView`
   pide cabeceras y rangos para arrancar el archivo sin tenerlo entero. El tope de 4 MB por rango está
-  en `streamFile` (`server.js:317`).
+  en `streamFile` (`server.js:338`).
 - **Sin autoarranque garantizado tras reinicio del TV.** En el TCL probado, `TclAppBoot` corta el
   `BOOT_COMPLETED` con `callee_does't_have_OP_AUTO_START_permission`; en el Apollo sí arranca solo.
   `BootReceiver` es lo máximo que se puede hacer sin firma de sistema.
@@ -267,8 +277,8 @@ Están tomadas, no son accidentales. Cambiarlas requiere una razón del tamaño 
    traga en silencio (`apply` termina en `paint(cmd)`), así que comprueba el log:
    `adb logcat -s KioskCast/svc KioskCast/show KioskCast/hub`.
 
-**Añadir campo al estado del TV** (`/api/state`): el objeto que se arma en `server.js:415` sale del
-mapa `tvs`; para que el TV lo rellene hay que aceptarlo en `/tv/register` (`server.js:371`) y mandarlo
+**Añadir campo al estado del TV** (`/api/state`): el objeto que se arma en `server.js:433` sale del
+mapa `tvs`; para que el TV lo rellene hay que aceptarlo en `/tv/register` (`server.js:387`) y mandarlo
 en `KioskService.register()`. Recordar que `register` conserva `queue` y `loop` de la alta anterior.
 
 **Cambiar la carpeta de recursos por defecto**: es `readSettings().media || KIOSKCAST_MEDIA ||
@@ -366,8 +376,14 @@ vacío, **toda la LAN manda sobre los TVs**. Por eso:
   `KIOSKCAST_TOKEN` y con credencial de portal (`--set-password`). El token va en la query de las rutas
   del TV y del portal: es HTTP en claro dentro de la LAN, no protege del sniffing, solo del vecino
   despistado. No enlazar el hub a una red inalámbrica pública.
-- El límite de intento de contraseña es por IP, 5 fallos → 5 minutos (`attempts`, `server.js:81`), y
+- El límite de intento de contraseña es por IP, 5 fallos → 5 minutos (`attempts`, `server.js:95`), y
   vive en memoria. No es un cortafuegos.
+- **El hub nace con `admin` / `admin`.** Se siembra en el arranque cuando `settings.json` no trae
+  `auth` (`server.js:50`) para que el portal no quede abierto a la LAN, y `defaultPass` queda a `true`
+  hasta que se cambie. El cambio va por `/api/password` (`server.js:567`): pide la sesión del portal
+  **y** la contraseña actual —una cookie robada en un mostrador no basta para apropiarse del hub—,
+  exige ocho caracteres, retira la cookie vieja y reescribe el hash con un salt nuevo. La contraseña en
+  sí no se escribe en ningún archivo. Recuperación: `--set-password`, que además limpia `defaultPass`.
 - Si se añade TLS, autenticación o exposición a Internet, es un cambio de diseño: hay que revisar
   `needsLogin`, `authorized`, `TV_ROUTES` y el origen de las URLs que se mandan al TV (`mediaUrl`).
 
