@@ -55,8 +55,20 @@ Imprime la dirección del portal, p. ej. `http://192.168.40.87:8420`. Variables 
 | `KIOSKCAST_HOST` | Fuerza la IP que se anuncia a los TV |
 | `KIOSKCAST_MDNS` | `0` apaga el anuncio: el hub no se muestra a los TV (dos hubs en la misma red) |
 | `KIOSKCAST_MDNS_NAME` | Nombre con el que se anuncia; hace falta otro si hay un hub en marcha |
+| `KIOSKCAST_CLOUD_URL` | Base de la API de la nube. Vacío: el hub no se enlaza |
+| `KIOSKCAST_CLOUD_TOKEN` | Token del hub que entrega la consola al darlo de alta |
 
 En Windows, `arrancar-hub.bat` hace lo mismo con la ruta de ejemplo.
+
+## La nube (opcional)
+
+`cloud/` es el plano de control multi-tenant: cuentas, hubs y consola web con las pantallas en vivo.
+Con las dos variables `KIOSKCAST_CLOUD_*` el hub se enlaza y sus televisores aparecen en el navegador,
+donde se les puede mandar pausa, seguir, parar, rearmar y volver a buscar el hub. **Sin ellas no cambia
+nada**: el hub sigue siendo el mismo kiosco de LAN y reproduce con internet caído.
+
+El alta del hub y el token están en **Hubs**; arranque, rutas y decisiones en
+[cloud/README.md](cloud/README.md).
 
 ## El portal y su contraseña
 

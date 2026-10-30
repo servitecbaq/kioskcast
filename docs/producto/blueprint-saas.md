@@ -22,7 +22,7 @@ competitiva más difícil de igualar —reproducir con la red caída— y evita 
                     │  cuentas, playlists,    │  Postgres · S3 · Redis
                     │  programación, informes │
                     └───────────┬─────────────┘
-                                │ WSS saliente (el hub inicia la conexión)
+                                │ conexión saliente (el hub inicia)
                     ┌───────────▼─────────────┐
                     │  Hub de borde (hoy)     │  Node, sin dependencias de nube
                     │  /tv/* · /media · caché │  reproduce offline
@@ -349,8 +349,10 @@ cierra las sesiones activas de ese usuario.
 
 ### 4.3 El hub de borde (lo que ya tienes)
 
-- Sigue siendo Node sin dependencias de nube; **añade** un cliente WSS saliente con reconexión
-  exponencial y un `hub_id` + token.
+- Sigue siendo Node sin dependencias de nube; **añade** un cliente saliente con reconexión
+  exponencial y un `hub_id` + token. En M1 se implementó con consulta larga HTTP en vez de WebSocket:
+  mismo modelo (el hub inicia y mantiene la conexión), sin dependencias ni Node más nuevo en el PC de
+  la tienda.
 - Recibe *manifiestos de reproducción* (lista de medios + duración + programación ya resuelta) y las
   URLs de descarga; sigue sirviendo `/tv/*` y `/media` igual que hoy.
 - **La programación se resuelve en la nube, pero el hub guarda la última válida**: si se cae internet,
@@ -518,7 +520,7 @@ persona. «DoD» es la condición que hay que poder demostrar para cerrar el hit
 | Hito | Alcance | DoD | Semanas |
 |---|---|---|---|
 | **M0 · Cimiento** | Monorepo (`apps/web`, `apps/api`, `packages/db`, `packages/shared`), esquema Prisma con `organizations`/`users`/`screens`/`groups`, auth con `org_id` en sesión, Docker Compose (Postgres + Redis + MinIO), CI, entornos | Alta de organización + login + pantalla vacía, con pruebas y migraciones reproducibles | 1–2 |
-| **M1 · Pantallas en vivo + agente de borde** ∥ | El hub actual se registra, abre WSS **saliente** con reconexión, reporta latido y apps; la nube muestra estado y manda comandos (pausa, seguir, soltar, rearmar) hub→TV. **Instalador del hub para Windows** (arranque automático, reinicio si cae, bandeja) | El TV que ya existe aparece en la nube con estado en vivo y obedece comandos desde el navegador | 3–4 |
+| **M1 · Pantallas en vivo + agente de borde** ∥ | El hub actual se registra, abre una conexión **saliente** con reconexión (consulta larga HTTP, ver §4.3), reporta latido y apps; la nube muestra estado y manda comandos (pausa, seguir, parar, rearmar, volver a buscar) hub→TV. **Instalador del hub para Windows** (arranque automático, reinicio si cae, bandeja) | El TV que ya existe aparece en la nube con estado en vivo y obedece comandos desde el navegador | 3–4 |
 | **M2 · Contenido y publicación** ∥ | Subida prefirmada a objeto, dedupe por `sha256`, miniaturas y duración con ffmpeg, biblioteca, playlists, *Publicar* con manifiesto → el hub descarga y cachea | Subir un JPG desde la nube y verlo en el TV; cortar el internet y que siga emitiendo | 3–4 |
 | **M3 · Onboarding autoservicio** | Registro con verificación de correo, alta de organización, código de emparejamiento de 6 dígitos, checklist de 5 pasos, guía de instalación del APK con QR, estados vacíos, diagnóstico de «no empareja» | Un usuario nuevo, sin ayuda, publica en su primera pantalla en menos de 5 minutos | 2 |
 | **M4 · Programación** | Calendario semanal por canal, bloques con prioridad, contenido por defecto obligatorio, detección de solapes, resolución en la nube y **última programación válida cacheada en el hub** | Programar una semana y que una caída de internet no cambie lo que se ve | 3 |
@@ -532,10 +534,15 @@ solaparse con M6.
 el instalador del hub y el diagnóstico de emparejamiento, porque son los dos puntos donde un cliente
 gratuito se convierte en una llamada de soporte.
 
-**Estado (2026-10-30):** M0 cerrado en `cloud/`. Monorepo con workspaces, esquema Prisma multi-tenant
-migrado desde cero, API Fastify con sesión en base y consola Next.js con los tokens del portal. Quince
-pruebas en verde y `tsc` sin errores; CI en `.github/workflows/cloud-ci.yml`. Redis y MinIO están en el
-compose pero todavía no los usa nadie: entran con la cola de trabajos y el almacenamiento de M2.
+**Estado (2026-10-30):** M0 y M1 cerrados en `cloud/`, salvo el instalador de Windows del hub, que
+queda para el final de M1. Monorepo con workspaces, esquema Prisma multi-tenant migrado desde cero,
+API Fastify con sesión en base y consola Next.js con los tokens del portal. En M1 el hub real se enlaza
+por `KIOSKCAST_CLOUD_URL`/`KIOSKCAST_CLOUD_TOKEN`, empuja su estado cada 15 s y atiende comandos por
+consulta larga; la consola los manda por SSE y espera el acuse del hub con un tope de 15 s. Probado de
+extremo a extremo con el hub de verdad y un TV simulado: el `pause` salió del navegador y llegó al
+`/tv/poll` del televisor en 62 ms. Veinticinco pruebas en verde y `tsc` sin errores; CI en
+`.github/workflows/cloud-ci.yml`. Redis y MinIO están en el compose pero todavía no los usa nadie:
+entran con la cola de trabajos y el almacenamiento de M2.
 
 ### Distribución del APK
 

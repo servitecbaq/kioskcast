@@ -18,6 +18,19 @@ http://192.168.40.87:8420 . Abre esa direccion en el navegador del PC (o desde o
 misma red) y desde ahi se manda el contenido a los TV. Para parar todo, cierra la ventana negra.
 
 
+ENLAZAR CON LA NUBE (OPCIONAL)
+------------------------------
+Si la consola web te dio un token para este hub, abre una consola (cmd) en esta carpeta y
+arranca asi, en vez de con el .bat:
+
+  set KIOSKCAST_CLOUD_URL=http://LA-IP-DE-LA-NUBE:8787
+  set KIOSKCAST_CLOUD_TOKEN=kc_hub_...
+  arrancar-portable.bat
+
+Con eso los televisores salen en la consola web con su estado y desde ahi se les da pausa,
+seguir, parar y rearmar. Sin esas dos variables el hub funciona igual que siempre.
+
+
 INSTALAR LA APP EN EL TV
 ------------------------
 Copia  apk\KioskCast-1.1.apk  a un USB y abre el USB en el TV con un explorador de archivos

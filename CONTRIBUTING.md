@@ -34,6 +34,10 @@ navegador              hub                        TV                  TV
 El TV **no escucha un puerto**: abre un `GET /tv/poll?wait=45` y lo deja colgado. El hub responde por
 esa misma conexión cuando hay algo que mandar (long polling). No hay WebSocket por decisión: ver §7.
 
+Desde M1 el hub puede enlazarse **opcionalmente** con el plano de control de `cloud/` para que las
+pantallas se vean y se manden órdenes desde el navegador. Sin `KIOSKCAST_CLOUD_URL` y
+`KIOSKCAST_CLOUD_TOKEN` no cambia nada: sigue siendo el hub de LAN de siempre. Ver §4.1.
+
 ---
 
 ## 2. Mapa de archivos
@@ -45,7 +49,8 @@ CONTRIBUTING.md         este documento
 arrancar-hub.bat        atajo Windows para hub/
 
 hub/
-  server.js             TODO el servidor: auth, portal, API, media, mDNS (~650 líneas)
+  server.js             TODO el servidor: auth, portal, API, media, mDNS (~680 líneas)
+  cloud.js              el enlace opcional con la nube: empuja estado y atiende comandos
   package.json          ESM ("type": "module"), una sola dependencia: bonjour-service
   public/index.html     el portal (SPA sin framework: un fetch a /api/state y DOM)
   public/login.html     la página de acceso, servida por /login
@@ -68,6 +73,7 @@ tv-app/
 apk/KioskCast.apk                 la última compilación publicada (se versiona a propósito)
 portable/                         la copia que se lleva en USB: el mismo hub + Node embebido
 portable/hub/server.js            DEBE IR CLON DE hub/server.js  → ver §10
+portable/hub/cloud.js             DEBE IR CLON DE hub/cloud.js
 
 docs/producto/blueprint-saas.md   rumbo de producto para llevar el hub a SaaS: bench, arquitectura de
                                   información, design system y stack. No es código ni afecta al arranque
@@ -157,6 +163,26 @@ Variables de entorno del hub (todas leídas en `hub/server.js`, arriba del archi
 | `KIOSKCAST_HOST` | la primera IPv4 no interna | Fuerza la IP que se anuncia al TV |
 | `KIOSKCAST_MDNS` | activo | `0` apaga el anuncio: hub silencioso |
 | `KIOSKCAST_MDNS_NAME` | `KioskCast hub` | Nombre publicado; hay que cambiarlo si ya hay otro hub en marcha |
+| `KIOSKCAST_CLOUD_URL` | vacío | Base de la API de la nube. Vacío = sin enlace, hub de LAN como siempre |
+| `KIOSKCAST_CLOUD_TOKEN` | vacío | Token del hub que dio la consola. Solo se guarda su sha256 al otro lado |
+
+### 4.1 Enlace con la nube (opcional)
+
+`hub/cloud.js` se enciende solo si están las dos variables `KIOSKCAST_CLOUD_*`. Sin ellas el hub es
+exactamente el de antes. Con ellas empuja cada 15 s lo que ve y mantiene abierta una consulta de
+órdenes:
+
+| Ruta de la nube | Quién | Qué |
+| --- | --- | --- |
+| `POST /api/edge/state` | hub | `{screens:[{id,name,online,mode,model,ip,watch,loop,apps}]}` |
+| `GET /api/edge/commands?wait=` | hub | Consulta larga (25 s). `{command:{id,screenId,action}}` o `{command:null}` |
+| `POST /api/edge/ack` | hub | `{id, ok, error?}` después de aplicar la orden |
+
+Todo va con `Authorization: Bearer <token>`, nunca con la cookie del portal. Es HTTP de consulta larga
+y no WebSocket por la misma razón que el TV: el patrón ya está probado, Node 18 lo trae de serie y el
+hub no gana una dependencia. Si la nube no responde, el hub espera con reintento creciente (1 s → 30 s)
+y **sigue sirviendo a los televisores**. Las órdenes que acepta desde la nube son `pause`, `play`,
+`stop`, `watch` y `scan`; `stop` corta además el bucle. Publicar contenido desde la nube es M2.
 
 ---
 
@@ -174,6 +200,8 @@ No hay base de datos. El estado se reparte así, y es la pregunta más frecuente
 | Bucle en marcha (lista y cursor) | memoria del proceso (`tv.loop`, `server.js:309`) | nada: al reiniciar el hub hay que volver a montarlo |
 | Cola de comandos pendientes | memoria (`tv.queue`) | nada |
 | IP del hub conocida / fijada, token, vigía armado | `SharedPreferences "kiosk"` en el TV | reinicios del TV; se pierde con `pm clear` |
+| Token del hub para la nube | variable de entorno del PC (`KIOSKCAST_CLOUD_TOKEN`) | nada: el hub no lo escribe en disco |
+| Pantallas y estado que ve la nube | Postgres del plano de control (`Screen`, `Hub`) | reinicios de la nube; se rehace con el siguiente empujón del hub |
 
 `settings.json` está en `.gitignore` con `**/settings.json`, así que tampoco entra la de `portable/`.
 Si una rama empieza a comportarse raro con la carpeta de recursos, borrar `hub/settings.json` es la
@@ -240,6 +268,11 @@ sobre equipos concretos.
     `readline` en `--set-password`, se guarda como `{user, salt, scrypt hash}` y se compara con
     `timingSafeEqual`. Lo mismo para la cookie: payload `base64url` firmado con HMAC-SHA256 y 12 h de
     vida; `Salir` mete el valor en `revoked` porque el enlace firmado es inocuo sin estado.
+16. **El id que viaja en un comando de la nube es el del TV dentro del hub**, no el de Postgres. La
+    nube guarda los dos (`Screen.id` y `hubScreenId`) y manda el segundo; `tvs.get()` solo conoce ese.
+    Mandar el de la nube hace que el comando se pierda con un «ese TV ya no está registrado» que
+    parece un fallo del TV. Y los verbos son los de `KioskService`, no una lista nueva: si la nube
+    necesita otro, primero se implementa en el player.
 
 ---
 
@@ -251,6 +284,11 @@ Están tomadas, no son accidentales. Cambiarlas requiere una razón del tamaño 
   abierta (`wait=45`, con `readTimeout` de 70 s en `KioskService.request`). Un WebSocket exigiría
   biblioteca en el TV (invariante 11) y gestión de reconexión propia, y no ahorra nada en una red con
   dos o tres televisores.
+- **El enlace con la nube repite ese patrón.** `hub/cloud.js` mantiene un `GET /api/edge/commands`
+  colgado contra la nube y empuja el estado cada 15 s. No es WSS: el hub corre en un Windows cualquiera
+  con Node 18, donde `fetch` ya viene, mientras que un cliente WSS añadiría dependencia y reconexión a
+  mano sin cambiar nada de lo que se ve. La nube cierra el comando a los 15 s si no llega el acuse y la
+  consola lo cuenta como error; no hay cola en disco a propósito.
 - **Un solo archivo `server.js`.** Auth, portal, API, streaming y mDNS en ~590 líneas. Separate en
   módulos si crece, pero hoy el ciclo completo cabe en la vista de un revisor.
 - **Portal sin framework** (`public/index.html`): un `fetch` a `/api/state` cada pocos segundos y DOM
@@ -358,8 +396,9 @@ clone limpio:
 5. Actualizar `portable/LEEME.txt` si cambia algo que ve el operario.
 
 Cualquier arreglo en `hub/server.js` que necesite llegar a la tienda **tiene que copiarse a
-`portable/hub/server.js`**; no hay mecanismo que los sincronice. `fc /b hub\server.js
-portable\hub\server.js` (o `diff`) es lo que deja ver si fueron alguna vez a la vez.
+`portable/hub/server.js`** (y `hub/cloud.js` a `portable/hub/cloud.js`); no hay mecanismo que los
+sincronice. `fc /b hub\server.js portable\hub\server.js` (o `diff`) es lo que deja ver si fueron alguna
+vez a la vez.
 
 ---
 

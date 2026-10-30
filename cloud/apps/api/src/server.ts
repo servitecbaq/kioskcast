@@ -4,6 +4,9 @@ import Fastify, { type FastifyInstance } from 'fastify';
 import { env } from './env.ts';
 import { resolveSession } from './auth.ts';
 import authRoutes from './routes/auth.ts';
+import edgeRoutes from './routes/edge.ts';
+import eventRoutes from './routes/events.ts';
+import hubRoutes from './routes/hubs.ts';
 import screenRoutes from './routes/screens.ts';
 
 export async function buildApp(): Promise<FastifyInstance> {
@@ -24,7 +27,10 @@ export async function buildApp(): Promise<FastifyInstance> {
   app.get('/api/health', async () => ({ ok: true }));
 
   await app.register(authRoutes);
+  await app.register(hubRoutes);
   await app.register(screenRoutes);
+  await app.register(eventRoutes);
+  await app.register(edgeRoutes);
 
   return app;
 }

@@ -97,12 +97,20 @@ model Screen {
   pairingCode String?  @unique
   hubId       String?
   hub         Hub?     @relation(fields: [hubId], references: [id], onDelete: SetNull)
+  /// El id que el TV tiene dentro de su hub. Con esto una pantalla reportada dos veces no se duplica
+  /// en la nube, y un comando sabe a qué televisor del hub va dirigido.
+  hubScreenId String?
   groupId     String?
   group       ScreenGroup? @relation(fields: [groupId], references: [id], onDelete: SetNull)
   /// Latido del player. El estado (en línea / sin respuesta) se deriva de aquí, no se guarda.
   lastSeenAt  DateTime?
+  /// `loop`, `single` o `idle`: lo que el hub dice que está haciendo el TV.
+  mode        String?
+  /// Última foto del TV (modelo, IP, apps, lista montada). Se muestra; no se consulta.
+  lastState   Json?
   createdAt   DateTime @default(now())
 
   @@unique([orgId, name])
+  @@unique([hubId, hubScreenId])
   @@index([orgId, groupId])
 }

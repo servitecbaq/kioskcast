@@ -6,6 +6,7 @@ import crypto from 'node:crypto';
 import { createInterface } from 'node:readline/promises';
 import { fileURLToPath } from 'node:url';
 import { Bonjour } from 'bonjour-service';
+import { startCloud } from './cloud.js';
 
 const ROOT = process.cwd();
 const PORT = Number(process.env.KIOSKCAST_PORT || 8420);
@@ -646,4 +647,31 @@ server.listen(PORT, () => {
   console.log(`  token:    ${TOKEN ? 'activo' : 'sin token (solo LAN de confianza)'}`);
   console.log(`  portal:   ${auth ? 'con inicio de sesión para ' + auth.user : 'abierto (sin credencial guardada)'}`);
   console.log(`  mDNS:     ${MDNS ? '_kioskcast._tcp publicado' : 'apagado (los TVs no te verán solos)'}`);
+});
+
+/**
+ * Puente con la nube. Apagado por defecto: solo existe si la consola dio una dirección y un token.
+ * Va después de `listen` para que el hub ya atienda a los TVs pase lo que pase con la red de fuera.
+ */
+startCloud({
+  url: process.env.KIOSKCAST_CLOUD_URL || '',
+  token: process.env.KIOSKCAST_CLOUD_TOKEN || '',
+  snapshot: () => [...tvs.values()].map((t) => ({
+    id: t.id,
+    name: t.name,
+    online: Date.now() - t.lastSeen < 70000,
+    mode: t.loop ? 'loop' : 'idle',
+    model: t.model || null,
+    ip: t.ip ? String(t.ip).replace(/^::ffff:/, '') : null,
+    watch: t.watch,
+    loop: t.loop ? { count: t.loop.items.length, dwell: t.loop.dwell } : null,
+    apps: Array.isArray(t.apps) ? t.apps : [],
+  })),
+  command: (id, action) => {
+    const tv = tvs.get(id);
+    if (!tv) return false;
+    // «Parar» corta también la lista montada: si no, el TV pediría la siguiente pieza y seguiría.
+    if (action === 'stop') tv.loop = null;
+    return deliver(id, { action });
+  },
 });
