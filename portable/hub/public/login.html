@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>KioskCast · acceso</title>
+<style>
+  :root { --bg:#0d1117; --panel:#161b22; --line:#2b313a; --txt:#e6edf3; --dim:#8b949e; --accent:#2f81f7; --bad:#f85149; }
+  * { box-sizing:border-box; }
+  body { margin:0; min-height:100vh; background:var(--bg); color:var(--txt);
+    font:15px/1.45 system-ui,"Segoe UI",sans-serif; display:grid; place-items:center; }
+  form { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:26px; width:min(340px,92vw); }
+  h1 { font-size:17px; margin:0 0 4px; letter-spacing:.3px; }
+  p { margin:0 0 20px; color:var(--dim); font-size:13px; }
+  label { display:block; font-size:12px; text-transform:uppercase; letter-spacing:.8px; color:var(--dim); margin-bottom:5px; }
+  input { width:100%; margin-bottom:14px; padding:9px 11px; background:#121720; color:var(--txt);
+    border:1px solid var(--line); border-radius:7px; font:inherit; }
+  input:focus { outline:none; border-color:var(--accent); }
+  button { width:100%; font:inherit; color:var(--txt); background:var(--accent); border:0;
+    border-radius:7px; padding:10px; cursor:pointer; }
+  .bad { color:var(--bad); font-size:13px; margin:0 0 14px; }
+</style>
+</head>
+<body>
+<form method="post" action="/login">
+  <h1>KioskCast</h1>
+  <p>Portal del kiosco. Los televisores entran por su propia ruta y no necesitan esta sesión.</p>
+  <!--error-->
+  <label for="user">Usuario</label>
+  <input id="user" name="user" autocomplete="username" autocapitalize="off" spellcheck="false" required>
+  <label for="pass">Contraseña</label>
+  <input id="pass" name="pass" type="password" autocomplete="current-password" required>
+  <button type="submit">Entrar</button>
+</form>
+</body>
+</html>

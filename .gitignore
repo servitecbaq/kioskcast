@@ -1,0 +1,30 @@
+# Dependencias: se instalan con `npm install` dentro de hub/
+node_modules/
+
+# Credenciales y estado local del hub: el hash de la contraseña del portal y el secreto de las
+# sesiones viven aquí. Nunca al repositorio.
+**/settings.json
+
+# El contenido de cada equipo es suyo, no del proyecto. Con `**` para que también valga para
+# portable/media/, que el patrón `media/` suelto dejaba colar.
+**/media/
+
+# Runtime del hub portable: `node.exe` pesa 90 MB (GitHub lo rechaza) y las DLL son el
+# redistributable de VC++. Es descarga a mano; CONTRIBUTING.md explica cómo rehacer la copia portable.
+portable/node.exe
+portable/*.dll
+
+# Salida de la compilación de Android y caché de Gradle.
+tv-app/build/
+tv-app/.gradle/
+tv-app/app/build/
+tv-app/local.properties
+
+# Capturas y vuelcos de prueba del panel.
+*.raw
+/*.png
+_capturas/
+
+# Traza de las ejecuciones locales del hub.
+*.log
+*.err

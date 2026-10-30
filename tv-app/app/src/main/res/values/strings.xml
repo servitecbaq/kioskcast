@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name" translatable="false">KioskCast</string>
+    <string name="waiting">Esperando contenido del hub…</string>
+    <string name="forget">Buscar el hub de nuevo</string>
+    <string name="release">Soltar el kiosk</string>
+    <string name="rearm">Rearmar el kiosk</string>
+</resources>
