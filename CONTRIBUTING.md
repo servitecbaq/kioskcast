@@ -3,7 +3,7 @@
 Esta guía es para quien llega al repo sin haberlo visto antes, sea persona o modelo de IA. Describe
 qué hace cada archivo, qué decisiones están tomadas a propósito y **qué es lo que no hay que tocar**
 porque costó días de prueba en equipos reales encontrarlo. Léela entera antes de modificar; el punto
-que más daño hace por accidente está en [6. Invariantes](#6-invariantes-no-cambiar-sin-prueba-en-tv).
+que más daño hace por accidente está en [6. Invariantes](#6-invariantes-no-cambiar-sin-prueba-en-tv-real).
 
 ---
 
