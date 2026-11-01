@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="canvas">#0A1524</color>
+    <color name="navy">#142B4A</color>
+    <color name="aqua">#19AFAF</color>
+    <color name="aqua2">#3FC7C7</color>
+    <color name="ink">#EDF1F5</color>
+    <color name="panel_overlay">#CC142B4A</color>
+</resources>

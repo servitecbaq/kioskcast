@@ -1,77 +1,81 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
-    <!-- The only way the watchdog has of putting the kiosk back on screen after somebody presses
-         HOME. Android 10+ refuses a background startActivity (isBgStartWhitelisted: false) unless this
-         app-op is granted, and the full-screen-intent notification that looks like the sanctioned
-         door does not fire on a TV: the system only launches it while the device is asleep or locked,
-         and a television plugged into the mains never is. Nothing is drawn with it.
-         Grant once per TV: adb shell appops set com.servitecbaq.kioskcast SYSTEM_ALERT_WINDOW allow
-         It survives "install -r" and is lost on "pm clear". The TVs where this was tried have no
-         Settings screen to grant it by hand. -->
-    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
-    <uses-feature android:name="android.software.leanback" android:required="false" />
-    <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
-
-    <!-- What the portal is allowed to list and open. Declaring the intent filters is what grants
-         visibility of the other packages under targetSdk 30+; QUERY_ALL_PACKAGES would be overkill. -->
-    <queries>
-        <intent>
-            <action android:name="android.intent.action.MAIN" />
-            <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
-        </intent>
-        <intent>
-            <action android:name="android.intent.action.MAIN" />
-            <category android:name="android.intent.category.LAUNCHER" />
-        </intent>
-    </queries>
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
+    <!-- El agente vive en un servicio en primer plano: sin él la emisora moriría con la
+         Activity y el hub no podría mandar nada mientras alguien usa otra app del TV. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <!-- Android 14+ exige permiso para que una notificación abra la pantalla desde segundo
+         plano; en aparatos más viejos el intent a pantalla completa ya funciona solo. -->
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+    <!-- La emisón puede tapar lo que el TV esté usando: es lo que se espera de un kiosco
+         cuando el hub manda. Sin este permiso Android no deja dibujar encima de otras apps.
+         Se concede una vez (adb o Ajustes → aparecer sobre otras aplicaciones). -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"
+        tools:ignore="SystemAlertWindowUsage" />
+    <!-- Desde Android 13 las notificaciones ordinarias se callan sin este permiso concedido
+         en ejecución; la llamada por emisión necesita que se vea. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Sin esto, Android 11+ filtra PackageManager y queryIntentActivities devuelve
+         la lista vacía: el hub no vería ni una app instalada. -->
+    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES"
+        tools:ignore="QueryAllPackagesPermission" />
+    <!-- Solo para decir qué app está en primer plano; sin el acceso concedido el TV
+         se reporta a sí mismo (fallback) y sigue funcionando. -->
+    <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS"
+        tools:ignore="ProtectedPermissions" />
 
     <application
         android:label="@string/app_name"
-        android:icon="@drawable/ic_cast"
-        android:banner="@drawable/banner_cast"
-        android:allowBackup="false"
+        android:icon="@mipmap/ic_launcher"
+        android:banner="@drawable/banner"
         android:usesCleartextTraffic="true"
-        android:hardwareAccelerated="true"
-        android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen">
+        android:theme="@style/Theme.KioskCast">
 
-        <!-- The tile the owner opens to read the status. noHistory: it is a diagnostic, not a place to
-             come back to — otherwise releasing the kiosk would land on this screen instead of the launcher. -->
         <activity
-            android:name=".StatusActivity"
+            android:name=".MainActivity"
             android:exported="true"
-            android:noHistory="true"
-            android:theme="@android:style/Theme.DeviceDefault"
-            android:configChanges="orientation|screenSize|keyboardHidden|screenLayout">
+            android:launchMode="singleTask"
+            android:screenOrientation="landscape"
+            android:configChanges="keyboard|keyboardHidden|navigation|screenSize|smallestScreenSize|screenLayout|orientation|uiMode">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
                 <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+            </intent-filter>
+            <!-- En los TCL el firmware (TclAppBoot) vetoa BOOT_COMPLETED a las apps del
+                 usuario, así que el autoarranque no pasa por el receptor: pasa por ser la
+                 pantalla de inicio, que el sistema levanta sin broadcast. Se elige con
+                 «cmd package set-home-activity»; sin elegirla, este filtro no hace nada. -->
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.HOME" />
+                <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
 
-        <!-- The kiosk canvas. Started by the service, and started again by it if anyone leaves it.
-             Its own task so that releasing it lands on the launcher, not on our status screen. -->
-        <activity
-            android:name=".ShowActivity"
+        <service
+            android:name=".AgentService"
             android:exported="false"
-            android:launchMode="singleTask"
-            android:taskAffinity=".kiosk"
-            android:configChanges="orientation|screenSize|keyboardHidden|screenLayout" />
+            android:foregroundServiceType="specialUse">
+            <!-- Android 14 pide justificar el tipo «specialUse»: aquí es un kiosco que
+                 atiende al hub aunque otra app ocupe la pantalla. -->
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Kiosk digital controlado por un hub en la red local" />
+        </service>
 
-        <service android:name=".KioskService" android:exported="false" />
-
-        <receiver android:name=".BootReceiver" android:exported="true">
+        <receiver
+            android:name=".BootReceiver"
+            android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
-                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
-                <action android:name="com.htc.intent.action.QUICKBOOT_POWERON" />
             </intent-filter>
         </receiver>
     </application>
-
 </manifest>

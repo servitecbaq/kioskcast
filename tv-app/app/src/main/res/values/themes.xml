@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.KioskCast" parent="android:Theme.Material.NoActionBar.Fullscreen">
+        <item name="android:windowBackground">@color/canvas</item>
+        <item name="android:colorPrimary">@color/aqua</item>
+        <item name="android:colorAccent">@color/aqua2</item>
+        <item name="android:colorControlActivated">@color/aqua</item>
+    </style>
+</resources>

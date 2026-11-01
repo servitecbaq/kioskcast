@@ -1,0 +1,210 @@
+package com.servitecbaq.kioskcast
+
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
+
+/**
+ * Canal WebSocket con el hub. El handshake lleva X-Kiosk-Secret (sin él, el hub no
+ * nos deja entrar como TV). Heartbeat cada 30 s con la app en primer plano y el
+ * hash de la pieza actual; reconexión con espera exponencial (1 s → 60 s) y, si se
+ * agota, onDead() para que la app vuelva a descubrir desde cero.
+ */
+class HubWsClient(
+    private val scope: CoroutineScope,
+    private val deviceId: String,
+    private val deviceName: String,
+    private val host: String,
+    private val port: Int,
+    private val secret: String,
+    private val events: Events
+) {
+
+    interface Events {
+        fun onConnected()
+        fun onDisconnected(willRetry: Boolean)
+        fun onDead()
+        suspend fun onCommand(cmd: Command): Pair<Boolean, String?>
+        fun foregroundApp(): String
+        fun currentHash(): String?
+        /** Nivel de volumen como JSONObject {level,max,muted}; vacío si el aparato no lo expone. */
+        fun volume(): JSONObject
+        /** Si el hub tiene el kiosco sujetado (pantalla retenida hasta soltarlo). */
+        fun kioskHold(): Boolean
+    }
+
+    sealed class Command {
+        data class PlayLoop(val playlist: List<PlayItem>) : Command()
+        object Stop : Command()
+        object Pause : Command()
+        object ReloadAgent : Command()
+        data class ListApps(val id: String) : Command()
+        data class LaunchApp(val pkg: String) : Command()
+        data class Volume(val op: String, val value: Int, val steps: Int) : Command()
+        data class ScreenSnap(val id: String) : Command()
+        data class Kiosk(val on: Boolean) : Command()
+    }
+
+    private val client = OkHttpClient.Builder()
+        .pingInterval(15, TimeUnit.SECONDS)
+        .build()
+
+    private var ws: WebSocket? = null
+    private var heartbeatJob: Job? = null
+    private var closedByUs = false
+    private var failures = 0
+
+    fun start() {
+        scope.launch { loop() }
+    }
+
+    fun stop() {
+        closedByUs = true
+        heartbeatJob?.cancel()
+        try { ws?.close(1000, "apagando") } catch (_: Exception) {}
+    }
+
+    /** Envía un mensaje suelto (p. ej. la lista de apps pedida con LIST_APPS). */
+    fun send(obj: JSONObject) {
+        try { ws?.send(obj.toString()) } catch (_: Exception) {}
+    }
+
+    /**
+     * Estado del momento. El heartbeat ordinario no empuja nada al panel; éste sí, así
+     * que se usa después de un comando de control (lanzar una app, mudar el volumen)
+     * para que el botón y su efecto se vean juntos.
+     */
+    fun sendState() = send(status("state"))
+
+    private fun status(type: String): JSONObject = JSONObject()
+        .put("type", type)
+        .put("foregroundApp", events.foregroundApp())
+        .put("currentHash", events.currentHash() ?: JSONObject.NULL)
+        .put("volume", events.volume())
+        .put("kioskHold", events.kioskHold())
+
+    private suspend fun loop() {
+        while (!closedByUs) {
+            val attempt = connectAndHold()
+            if (closedByUs) return
+            heartbeatJob?.cancel()
+            val backoff = minOf(60_000L, 1000L shl minOf(attempt - 1, 6))
+            events.onDisconnected(attempt < 4)
+            if (attempt >= 4) {
+                events.onDead()
+                return
+            }
+            delay(backoff)
+        }
+    }
+
+    /** Conecta y no vuelve hasta que el socket muere; devuelve fallos consecutivos. */
+    private suspend fun connectAndHold(): Int = suspendCancellableCoroutine { cont ->
+        val request = Request.Builder()
+            .url("ws://$host:$port/ws")
+            .header("X-Kiosk-Secret", secret)
+            .build()
+
+        val listener = object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) {
+                ws = webSocket
+                failures = 0
+                webSocket.send(JSONObject()
+                    .put("type", "hello")
+                    .put("deviceId", deviceId)
+                    .put("name", deviceName)
+                    .toString())
+                events.onConnected()
+                heartbeatJob = scope.launch {
+                    while (true) {
+                        delay(30_000)
+                        send(status("heartbeat"))
+                    }
+                }
+            }
+
+            override fun onMessage(webSocket: WebSocket, text: String) {
+                handle(text)
+            }
+
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                heartbeatJob?.cancel()
+                ws = null
+                failures++
+                if (cont.isActive) cont.resume(failures)
+            }
+
+            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                heartbeatJob?.cancel()
+                ws = null
+                if (closedByUs) failures = 0 else failures++
+                if (cont.isActive) cont.resume(failures)
+            }
+        }
+        client.newWebSocket(request, listener)
+    }
+
+    private fun handle(text: String) {
+        val m = try { JSONObject(text) } catch (_: Exception) { return }
+        if (m.optString("type") != "command") return
+        val id = m.optString("id")
+        val cmd = parseCommand(m) ?: return
+        scope.launch {
+            val (ok, msg) = try {
+                events.onCommand(cmd)
+            } catch (e: Exception) {
+                false to (e.message ?: "fallo en el TV")
+            }
+            val ack = JSONObject().put("type", "ack").put("id", id).put("ok", ok)
+            if (msg != null) ack.put("message", msg)
+            send(ack)
+            // Todo comando cambia algo que el panel enseña (la pieza en curso, el estado del
+            // bucle); sin esto hay que esperar hasta el heartbeat de 30 s.
+            sendState()
+        }
+    }
+
+    private fun parseCommand(m: JSONObject): Command? = when (m.optString("action")) {
+        "PLAY_LOOP" -> {
+            val arr = m.optJSONArray("playlist") ?: JSONArray()
+            val items = ArrayList<PlayItem>(arr.length())
+            for (i in 0 until arr.length()) {
+                val it = arr.optJSONObject(i) ?: continue
+                val name = it.optString("name")
+                val url = it.optString("url")
+                val hash = it.optString("hash")
+                if (name.isEmpty() || url.isEmpty() || hash.isEmpty()) continue
+                items.add(PlayItem(name, url, hash, it.optString("type", "other")))
+            }
+            if (items.isEmpty()) null
+            else Command.PlayLoop(items)
+        }
+        "STOP" -> Command.Stop
+        "PAUSE" -> Command.Pause
+        "RELOAD_AGENT" -> Command.ReloadAgent
+        "LIST_APPS" -> Command.ListApps(m.optString("id"))
+        "LAUNCH_APP" -> {
+            val pkg = m.optString("pkg")
+            if (pkg.isEmpty()) null else Command.LaunchApp(pkg)
+        }
+        "VOLUME" -> Command.Volume(
+            m.optString("op", "up"),
+            m.optInt("value", -1),
+            m.optInt("steps", 1).coerceIn(1, 25)
+        )
+        "SCREEN_SNAP" -> Command.ScreenSnap(m.optString("id"))
+        "KIOSCO" -> Command.Kiosk(m.optBoolean("on", true))
+        else -> null
+    }
+}

@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/canvas">
+
+    <!-- Vídeo en TextureView, no en SurfaceView: la SurfaceView se compone fuera de la
+         ventana y en WSA (y en algunos emuladores) sale negro. Con TextureView el vídeo
+         viaja por la jerarquía normal de vistas, se ve y PixelCopy lo captura con la ventana. -->
+    <androidx.media3.ui.AspectRatioFrameLayout
+        android:id="@+id/video_frame"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        app:resize_mode="fit">
+
+        <TextureView
+            android:id="@+id/video_view"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent" />
+    </androidx.media3.ui.AspectRatioFrameLayout>
+
+    <ImageView
+        android:id="@+id/image_view"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:scaleType="fitCenter"
+        android:background="@color/canvas"
+        android:visibility="gone" />
+
+    <LinearLayout
+        android:id="@+id/setup_panel"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center"
+        android:orientation="vertical"
+        android:background="@color/panel_overlay"
+        android:padding="28dp"
+        android:elevation="8dp">
+
+        <TextView
+            android:id="@+id/status"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center_horizontal"
+            android:gravity="center"
+            android:textSize="18sp"
+            android:textColor="@color/ink"
+            android:paddingBottom="18dp"
+            android:maxWidth="560dp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center">
+
+            <EditText
+                android:id="@+id/ip_field"
+                android:layout_width="260dp"
+                android:layout_height="wrap_content"
+                android:inputType="textUri"
+                android:hint="IP del hub (p. ej. 192.168.40.87)"
+                android:textColor="@color/ink"
+                android:textColorHint="#8FA3BC"
+                android:textSize="15sp" />
+
+            <Button
+                android:id="@+id/btn_conectar"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Conectar"
+                android:textAllCaps="false" />
+        </LinearLayout>
+
+        <Button
+            android:id="@+id/btn_buscar"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:text="Buscar hub en la red"
+            android:textAllCaps="false" />
+    </LinearLayout>
+</FrameLayout>

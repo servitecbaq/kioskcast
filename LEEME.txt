@@ -1,0 +1,259 @@
+KioskCast — Guía de despliegue
+=============================
+
+Sistema local y gratis: un hub (PC/Windows, Linux o Raspberry Pi) sirve el panel
+de control y los medios; las TVs/Android con la APK kiosco se conectan solas por
+la red local. Nada sale a internet.
+
+Puertos: TCP 8421 (portal + WebSocket + medios) y UDP 8422 (descubrimiento).
+Se cambian con las variables KIOSKCAST_PORT y KIOSKCAST_UDP_PORT si hiciera falta.
+
+1) INSTALAR EL HUB — WINDOWS
+----------------------------
+1. Instala Node.js LTS (20 o 22) desde nodejs.org.
+2. Copia la carpeta "hub" a donde quieras que viva el servidor
+   (p. ej. C:\KioskCast\hub).
+3. Abre una terminal en esa carpeta y ejecuta:
+
+       npm install
+       node server.js
+
+   La primera vez se descarga el binario precompilado de better-sqlite3;
+   si el equipo no tiene internet en ese momento, haz el npm install con red.
+
+4. Al arrancar, la consola imprime:
+   - Portal:      http://<IP-del-hub>:8421   (ábrelo en cualquier PC de la LAN)
+   - Secreto:     64 caracteres hex — es la credencial que usan las APK;
+                  queda guardado en hub\data\hub-secret.json (no lo subas a git).
+5. ANTES DEL PRIMER USO, ponle contraseña al portal (una sola vez):
+
+       node server.js --set-password
+
+   Te pide la contraseña dos veces (no se ve al escribirla) y la guarda como hash
+   en hub\data\auth.json (nunca en claro, no se versiona). Usuario por defecto:
+   servitecbaq; para otro:  node server.js --set-password TU_USUARIO
+   Luego entra al portal con ese usuario y contraseña. 5 intentos fallidos
+   bloquean la IP 5 minutos. Las TVs no necesitan esta contraseña: entran con el
+   secreto de su handshake. Para cambiar la contraseña, vuelve a ejecutar el
+   comando.
+6. Cortafuegos de Windows: permite entrantes TCP 8421 y UDP 8422 (red privada).
+   PowerShell como administrador:
+
+       New-NetFirewallRule -DisplayName "KioskCast TCP" -Direction Inbound -Protocol TCP -LocalPort 8421 -Action Allow -Profile Private
+       New-NetFirewallRule -DisplayName "KioskCast UDP" -Direction Inbound -Protocol UDP -LocalPort 8422 -Action Allow -Profile Private
+
+7. Para que arranque solo con el PC:
+   - Con NSSM (https://nssm.cc):  nssm install KioskCastHub "C:\Program Files\nodejs\node.exe" "C:\KioskCast\hub\server.js"
+     AppDirectory = C:\KioskCast\hub, y nssm start KioskCastHub.
+   - O con el Programador de tareas: tarea "Al iniciar sesión" ejecutando
+     node.exe con argumento C:\KioskCast\hub\server.js e "Iniciar en" = C:\KioskCast\hub.
+
+Actualizar el hub: para el servicio, reemplaza los archivos de la carpeta hub
+(menos data/ y public/media/) y arranca de nuevo.
+
+2) INSTALAR EL HUB — LINUX (Debian/Ubuntu) Y RASPBERRY PI
+---------------------------------------------------------
+1. Node 20+ (en Raspberry Pi OS usa NodeSource):
+
+       curl -fsSL https://deb.nodesource.com/setup_20.x | sudo -E bash -
+       sudo apt install -y nodejs
+
+   Si en la Raspberry Pi el npm install intentara COMPILAR better-sqlite3
+   (no encontrara binario precompilado), instala antes:
+
+       sudo apt install -y build-essential python3
+
+2. Copia la carpeta hub, p. ej. a /opt/kioskcast/hub, y:
+
+       cd /opt/kioskcast/hub
+       npm install
+       node server.js --set-password     # contraseña del portal (una sola vez)
+       node server.js                    # prueba manual: debe imprimir portal y secreto
+
+3. Servicio con systemd — crea /etc/systemd/system/kioskcast.service:
+
+       [Unit]
+       Description=KioskCast Hub
+       After=network-online.target
+       Wants=network-online.target
+
+       [Service]
+       Type=simple
+       WorkingDirectory=/opt/kioskcast/hub
+       ExecStart=/usr/bin/node server.js
+       Restart=always
+       RestartSec=5
+
+       [Install]
+       WantedBy=multi-user.target
+
+   Y actívalo:
+
+       sudo systemctl daemon-reload
+       sudo systemctl enable --now kioskcast
+       journalctl -u kioskcast -f     # ver arranque, secreto y logs
+
+4. Cortafuegos (ufw):
+
+       sudo ufw allow 8421/tcp
+       sudo ufw allow 8422/udp
+
+3) INSTALAR LA APK EN LA TV / CAJA ANDROID
+------------------------------------------
+La APK está en:  tv-app/dist/kioskcast-tv-2.7-debug.apk
+Requisitos: Android 8.0 (API 26) o superior.
+
+POR USB (más simple, sin red ADB):
+1. Copia el .apk a un pendrive y conéctalo a la TV.
+2. Abre el explorador de archivos de la TV e instálalo (permite "orígenes
+   desconocidos" si lo pide).
+3. Abre "KioskCast" una vez desde el menú de apps.
+
+POR ADB (Wi-Fi):
+1. En la TV activa "Depuración USB / ADB por red" (Opciones de desarrollador).
+2. Desde el PC:
+
+       adb connect <IP-DE-LA-TV>:5555
+       adb install -r tv-app/dist/kioskcast-tv-2.7-debug.apk
+       adb shell am start -n com.servitecbaq.kioskcast/.MainActivity
+
+ACCESO OPCIONAL PARA VER QUÉ APP ESTÁ AL FRENTE (una sola vez por TV):
+Android no deja consultar las apps en uso sin un permiso que solo se concede por adb.
+La APK funciona sin él (se reporta a sí misma), pero el panel no distinguirá qué otra
+app está visible:
+
+       adb shell appops set com.servitecbaq.kioskcast GET_USAGE_STATS allow
+
+OPCIONAL: QUE LA EMISIÓN TAPE LO QUE ESTÉN VIENDO (una sola vez por TV):
+Desde la 2.5 el agente vive en un servicio en primer plano, así que el hub puede emitir,
+cambiar el volumen o lanzar apps aunque KioskCast no esté abierto; el audio suena igual.
+Para que ADEMÁS se vea, la APK necesita dibujar encima de la otra app (Android 10+ no deja
+sacar una Activity desde segundo plano, y en el TCL lo probamos por las tres vías):
+
+       adb shell appops set com.servitecbaq.kioskcast SYSTEM_ALERT_WINDOW allow
+
+Sin ese permiso la emisión se oye y el panel la sigue controlando, pero la pantalla se
+queda con lo que estuvieran usando hasta que alguien abre KioskCast.
+
+PRIMER ARRANQUE:
+- La app busca el hub sola (broadcast UDP). Si no lo encuentra, pulsa "Buscar"
+  o escribe la IP del hub a mano en el panel de configuración.
+- Al conectarse, queda en modo kiosco a pantalla completa. Desde la 2.5 el canal con el hub
+  y el reproductor son de un servicio en primer plano, no de la ventana: el agente sigue
+  atendiendo aunque se cierre KioskCast o se esté usando otra app.
+- AUTOARRANQUE CON EL TV (medido en un TCL Android 11 con tres reinicios completos): no
+  funciona por BOOT_COMPLETED. El filtro del firmware, TclAppBoot, vetoa el broadcast a
+  cualquier app instalada por el usuario:
+      TclAppBoot: callee='com.servitecbaq.kioskcast/.BootReceiver', isAllow='false',
+      reason="callee_does't_have_OP_AUTO_START_permission."
+  Poner el appop APP_AUTO_START en "allow" no lo evita (mismo veto, medido). El receptor
+  de la APK se queda porque en otros aparatos sí hace su trabajo.
+- La única vía sin root en ese TCL es ser la pantalla de inicio (la APK declara el filtro
+  HOME desde la 2.6). Tras instalar, una vez:
+      adb shell cmd package set-home-activity com.servitecbaq.kioskcast/.MainActivity
+  y el sistema levanta el kiosco al encender (comprobado: el agente queda en primer plano,
+  el hub lo ve conectado y la emisión se pinta encima del launcher). Pero dura un solo
+  arranque: al siguiente, el launcher de serie (com.gathin.tvhome) se reafirma como home y
+  deshace la preferencia; cada reinstalación también la borra.
+- Desde la 2.7 adb deja de hacer falta para gobernar la pantalla: el panel tiene el candado
+  "Sujetar kiosco" y, mientras esté puesto, la APK se vuelve a poner encima cada dos
+  segundos si alguien abre otra app. Es decir: se enciende el TV, alguien abre lo que sea,
+  y el hub recupera la pantalla sin tocar el aparato ni tener ADB. El autoarranque puro
+  (que el kiosco solo aparezca al pulsar el botón de encendido) sigue sin resolverse en ese
+  TCL porque es un veto del firmware; la cobertura real es sujetar desde el hub.
+- Para salir del kiosco: soltar el candado desde el panel, o
+  adb shell am force-stop com.servitecbaq.kioskcast si se tiene ADB.
+  El "Parar" del panel corta la emisión y suelta la ventana superpuesta, pero NO quita el
+  candado: el kiosco sujetado se queda en pantalla aunque no esté emitiendo nada.
+
+4) USO DIARIO DESDE EL PANEL
+----------------------------
+- Abre http://<IP-del-hub>:8421 en cualquier navegador de la LAN y entra con el
+  usuario y la contraseña que fijaste con --set-password (botón Salir abajo a la
+  izquierda para cerrar la sesión).
+- "Medios": sube .mp4 / .png / .jpg / .jpeg / .gif / .webp / .apng (máx. 2 GB). Cada
+  pieza guarda su SHA-256 para que las TVs solo descarguen lo que cambió.
+- "Pantallas": estado en vivo de cada TV. Cada tarjeta tiene botones por icono:
+  Emitir / Pausa / Parar, el candado Sujetar kiosco, Volumen - y +, Silencio, Ver apps,
+  Captura de pantalla y Recargar agente. Selecciona varias y "Emitir en seleccionadas".
+- Candado (Sujetar / Soltar el kiosco): mientras esté sujetado, la pantalla del TV es
+  nuestra —si alguien abre otra app, la APK la vuelve a tapar en un par de segundos— hasta
+  que se suelta desde el panel. Es la vía de control sin adb: no hace falta tocar el TV ni
+  depender del cable. El candado se pinta cerrado con lo que el TV reporta, no con lo que se
+  le pidió, así que si ese aparato no tiene permiso de superposición se ve que no se pudo
+  sujetar. "Parar" corta la emisión pero NO suelta el kiosco (la pantalla sigue retenida);
+  para liberar el TV está el candado. Si el panel lanza una app con "Ver apps", se le
+  respeta un minuto antes de que el kiosco recupere la pantalla.
+- Emitir sobre una TV que está usando otra app: el agente contesta igual (audio) y, con el
+  permiso de superposición concedido, la emisión tapa lo que hubiera en pantalla. "Parar"
+  retira esa ventana para no dejar el TV tapado. Si alguien abre KioskCast, la superposición
+  se suelta sola y el vídeo pasa a la ventana sin cortar el audio.
+- "Ver apps" lista las aplicaciones instaladas en esa pantalla y permite lanzar
+  cualquiera con un clic (la APK lanza apps con getLaunchIntentForPackage y las ve
+  gracias a QUERY_ALL_PACKAGES, incluido el inventario de Android TV y el normal).
+- "Captura de pantalla" pide al TV una foto JPEG de lo que está mostrando y la abre
+  en el panel. La captura se ve limitada por Android:
+  · KioskCast al frente: se ve el vídeo/imagen real. El vídeo va en un TextureView y
+    la APK pide el fotograma a esa textura; con el SurfaceView que venía de fábrica
+    el vídeo salía negro en la foto porque se compone en una capa aparte.
+  · Emisión en ventana superpuesta (con el permiso de "aparecer sobre otras apps"):
+    también se ve, porque la superposición es nuestra; se fotografía la textura del
+    reproductor.
+  · Otra app al frente sin emisión nuestra en pantalla: la APK no puede fotografiar la
+    ventana de otra app, así que responde el motivo y el panel lo muestra. Para
+    eso haría falta MediaProjection, que exige aceptar un aviso en el propio TV en
+    cada sesión. No es un fallo, es la frontera del sistema.
+  · Ventana dormida o minimizada (pasa en WSA): responde "la ventana del kiosco
+    todavía no pinta nada".
+- Volumen: los botones mueven la ganancia del reproductor de la propia APK (0-100 %), no
+  el volumen de medios del sistema, y ese porcentaje es el que aparece en la tarjeta.
+  Se hizo así porque hay aparatos —cualquiera con Windows Subsystem for Android— cuyo
+  grupo de audio es un simulacro clavado al máximo que ni el comando ni las teclas del
+  mando mueven. Lo que no controla la APK es el volumen maestro del aparato: si alguien
+  baja el TV con su mando, un 100 % de la APK suena a ese 100 % atenuado.
+- WSA (el emulador de Android de Windows) sirve para probar protocolo, panel y control,
+  pero NO para probar vídeo: su decodificador "latte" reproduce y suena, y la app pinta a
+  30 fps, pero la ventana queda negra a ojo y en cualquier captura. No es cosa de la APK
+  (en el TCL el mismo vídeo se ve y se oye) y no hay decodificador por software que lo
+  esquive, porque WSA no anuncia ninguno de vídeo. Las imágenes sí se ven ahí.
+- "Grupos": reparte las pantallas en grupos con nombre (Recepción, Almacén…) y emite,
+  pausa o para a cada grupo entero desde su fila. Dos grupos pueden estar mostrando
+  contenido distinto al mismo tiempo; una pantalla puede estar en varios grupos y
+  entonces manda la última emisión que recibió.
+- Cada pieza dura lo que manda su propio contenido: el vídeo hasta el final y la imagen
+  animada se mueve a su velocidad de fotogramas. Android no expone la duración total de
+  una animación de imagen, así que cada imagen ocupa un hueco interno de 8 s (sin
+  ajuste ya en el panel).
+- "Listas": guarda secuencias con su nombre y emítelas con un clic.
+- "Registro": actividad en vivo (conexiones, comandos, acuses), hora HH:mm:ss.
+
+5) DIAGNÓSTICO RÁPIDO
+---------------------
+- La TV no encuentra el hub al pulsar "Buscar":
+  · Cortafuegos del hub bloqueando UDP 8422 (ver secciones 1 y 2).
+  · TV y hub en subredes/VLAN distintas, o "aislamiento AP" activo en el
+    router (desactívalo para la señalización).
+  · Usa el campo de IP manual como comprobación.
+- La pantalla aparece "desconectada" en el panel:
+  · TCP 8421 bloqueado. Desde la 2.5 el agente es un servicio en primer plano y aguanta
+    solo, así que si aun así se cae, es el launcher del fabricante matando la app
+    (algunos lo hacen con memoria justa: deja KioskCast como launcher).
+- Un medio no se reproduce en una TV:
+  · Mira "Registro": si dice "sin piezas descargables", la TV no pudo
+    descargar del hub — revisa que la IP del hub que muestra el portal sea la
+    de la LAN (no VPN), y que la TV alcance http://<IP>:8421/media/ desde su
+    navegador.
+- El hub imprime errores: la consola y el "Registro" del panel muestran cada
+  fallo con su causa.
+- "Ver apps" sale vacía: la TV tiene una APK anterior a la 2.1 (sin QUERY_ALL_PACKAGES
+  Android filtra el inventario y devuelve cero apps). Reinstala la 2.1.
+- La emisión se oye pero no se ve (con otra app al frente): falta el permiso de superposición
+  de arriba. `adb shell dumpsys window windows | grep servitecbaq` muestra si la APK llegó a
+  montar su ventana; `adb logcat -s KioskCast` dice "sin permiso de superposición" cuando no.
+- El panel siempre dice "com.servitecbaq.kioskcast" aunque veas otra app: falta el
+  permiso de uso, con el comando adb de la sección 3. Además los eventos de uso se
+  escriben con retardo: tras lanzar una app la tarjeta tarda ~5 s en cambiar.
+- "Captura de pantalla" no trae imagen: mira el Registro. Si dice que la pantalla
+  estaba dormida, despierta el TV (o en WSA, restaura la ventana de la app, que con
+  la ventana minimizada Android no deja arrancar nada en segundo plano). Si no llega
+  ninguna captura, la APK es anterior a la 2.1.
