@@ -100,7 +100,7 @@ Actualizar el hub: para el servicio, reemplaza los archivos de la carpeta hub
 
 3) INSTALAR LA APK EN LA TV / CAJA ANDROID
 ------------------------------------------
-La APK está en:  tv-app/dist/kioskcast-tv-2.7-debug.apk
+La APK está en:  tv-app/dist/kioskcast-tv-2.8-debug.apk
 Requisitos: Android 8.0 (API 26) o superior.
 
 POR USB (más simple, sin red ADB):
@@ -114,7 +114,7 @@ POR ADB (Wi-Fi):
 2. Desde el PC:
 
        adb connect <IP-DE-LA-TV>:5555
-       adb install -r tv-app/dist/kioskcast-tv-2.7-debug.apk
+       adb install -r tv-app/dist/kioskcast-tv-2.8-debug.apk
        adb shell am start -n com.servitecbaq.kioskcast/.MainActivity
 
 ACCESO OPCIONAL PARA VER QUÉ APP ESTÁ AL FRENTE (una sola vez por TV):
@@ -134,6 +134,9 @@ sacar una Activity desde segundo plano, y en el TCL lo probamos por las tres ví
 
 Sin ese permiso la emisión se oye y el panel la sigue controlando, pero la pantalla se
 queda con lo que estuvieran usando hasta que alguien abre KioskCast.
+La ventana superpuesta solo pinta: desde la 2.8 es `FLAG_NOT_TOUCHABLE`, así que no se come
+el ratón ni el mando (antes tapaba la pantalla entera y, con el kiosco sujetado, el puntero
+no llegaba a nada de lo de debajo).
 
 PRIMER ARRANQUE:
 - La app busca el hub sola (broadcast UDP). Si no lo encuentra, pulsa "Buscar"
@@ -198,7 +201,13 @@ PRIMER ARRANQUE:
     el vídeo salía negro en la foto porque se compone en una capa aparte.
   · Emisión en ventana superpuesta (con el permiso de "aparecer sobre otras apps"):
     también se ve, porque la superposición es nuestra; se fotografía la textura del
-    reproductor.
+    reproductor. Mientras la superposición está puesta es la que manda en la foto:
+    la ventana de KioskCast sigue viva debajo pero tapada, y fotografiarla daba un
+    cuadro negro justo cuando más importa ver el kiosco.
+  · Con la vía "web" (el navegador, ver más abajo) y el kiosco sujetado, Android no
+    deja fotografiar a Chromium de una superposición: la APK responde el motivo
+    ("vídeo del navegador: sin vista previa") y el panel lo muestra. En el TV se ve
+    igual; sólo se pierde la miniatura.
   · Otra app al frente sin emisión nuestra en pantalla: la APK no puede fotografiar la
     ventana de otra app, así que responde el motivo y el panel lo muestra. Para
     eso haría falta MediaProjection, que exige aceptar un aviso en el propio TV en
@@ -211,11 +220,27 @@ PRIMER ARRANQUE:
   grupo de audio es un simulacro clavado al máximo que ni el comando ni las teclas del
   mando mueven. Lo que no controla la APK es el volumen maestro del aparato: si alguien
   baja el TV con su mando, un 100 % de la APK suena a ese 100 % atenuado.
-- WSA (el emulador de Android de Windows) sirve para probar protocolo, panel y control,
-  pero NO para probar vídeo: su decodificador "latte" reproduce y suena, y la app pinta a
-  30 fps, pero la ventana queda negra a ojo y en cualquier captura. No es cosa de la APK
-  (en el TCL el mismo vídeo se ve y se oye) y no hay decodificador por software que lo
-  esquive, porque WSA no anuncia ninguno de vídeo. Las imágenes sí se ven ahí.
+- Vías de imagen. Por defecto el vídeo va por Media3 sobre una TextureView ("tex"). Hay
+  aparatos en los que esa capa no recibe un píxel: el "latte" de Windows Subsystem for
+  Android reproduce y suena a 30 fps pero la ventana queda negra a ojo y en cualquier
+  captura, y no hay decodificador por software que lo esquive porque el registro del
+  fabricante está recortado a mano (WSA no anuncia ninguno de vídeo, ni siquiera
+  pidiendo el registro ancho: la lista completa `MediaCodecList(ALL_CODECS)` sigue
+  dando sólo ese códec). Para esos aparatos está la vía "web": Chromium —el WebView que
+  el propio sistema trae— decodifica por CPU y pinta en una vista normal, así que su
+  imagen sí llega a la pantalla. Desde la 2.11 es la elegida por defecto en WSA; en
+  cualquier otro aparato sigue "tex", y la elección queda guardada en el aparato.
+  Se fuerza a mano sin recompilar:
+
+    adb -s <aparato> shell am start -n com.servitecbaq.kioskcast/.MainActivity --es superficie web
+
+  Los valores son web (navegador), tex (TextureView, el normal), sv (SurfaceView),
+  mp (reproductor clásico), img (fotogramas a un ImageView) y capa (ImageReader); los
+  cuatro últimos son mandos de diagnóstico para aparatos raros, no para producción.
+  Ojo con "web" y el candado KIOSCO a la vez: en el TV se ve igual, pero Android no
+  deja fotografiar al navegador desde la ventana superpuesta, así que "Captura de
+  pantalla" responde el motivo en vez de una miniatura. Con "web" también se podrían
+  emitir páginas: es el camino natural si el hub manda una URL en lugar de un archivo.
 - "Grupos": reparte las pantallas en grupos con nombre (Recepción, Almacén…) y emite,
   pausa o para a cada grupo entero desde su fila. Dos grupos pueden estar mostrando
   contenido distinto al mismo tiempo; una pantalla puede estar en varios grupos y

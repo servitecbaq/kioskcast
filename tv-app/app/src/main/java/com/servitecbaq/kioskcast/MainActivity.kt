@@ -41,6 +41,7 @@ class MainActivity : Activity() {
     @Volatile private var visible = false
     private lateinit var status: TextView
     private lateinit var panel: View
+    private val prefs by lazy { Prefs(this) }
 
     private companion object {
         const val TAG = "KioskCast"
@@ -54,6 +55,8 @@ class MainActivity : Activity() {
         setContentView(R.layout.activity_main)
         immersive()
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+
+        aplicarFlags(intent)
 
         panel = findViewById(R.id.setup_panel)
         status = findViewById(R.id.status)
@@ -74,9 +77,15 @@ class MainActivity : Activity() {
         }
         // startForegroundService antes de bindService: el agente se sostiene solo con su
         // notificación, así que la emisora no depende de que esta ventana esté abierta.
-        val intent = Intent(this, AgentService::class.java).setPackage(packageName)
-        startForegroundService(intent)
-        bindService(intent, connection, Context.BIND_AUTO_CREATE)
+        val deServicio = Intent(this, AgentService::class.java).setPackage(packageName)
+        startForegroundService(deServicio)
+        bindService(deServicio, connection, Context.BIND_AUTO_CREATE)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        aplicarFlags(intent)
     }
 
     override fun onDestroy() {
@@ -110,6 +119,38 @@ class MainActivity : Activity() {
 
     // ---------------------------------------------------------------- trato con el agente
 
+    /**
+     * Los dos mandos de la vía del vídeo, por si hace falta probarlos sin recompilar:
+     * `am start --es decodificador sw` fuerza el códec por software (con `auto` se quita) y
+     * `--es superficie tex|sv|mp|img|capa|web` elige la vía de imagen: textura, SurfaceView,
+     * el reproductor clásico, fotogramas, ImageReader o el navegador. Se guardan porque lo que
+     * decide el reproductor debe sobrevivir a que esta ventana se cierre.
+     */
+    private fun aplicarFlags(intent: Intent) {
+        intent.getStringExtra("decodificador")?.let {
+            val sw = it.equals("sw", true) || it.equals("software", true)
+            if (prefs.decodificadorSoftware != sw) {
+                prefs.decodificadorSoftware = sw
+                Log.i(TAG, "decodificador por software: $sw")
+            }
+        }
+        intent.getStringExtra("superficie")?.let {
+            val modo = when (it.lowercase()) {
+                "tex", "texture", "textura" -> "tex"
+                "sv", "surfaceview" -> "sv"
+                "mp", "mediaplayer", "clasico" -> "mp"
+                "img", "fotograma", "fotogramas" -> "img"
+                "capa", "imagereader" -> "capa"
+                "web", "navegador", "chromium" -> "web"
+                else -> null
+            }
+            if (modo != null && prefs.superficieDeVideo != modo) {
+                prefs.superficieDeVideo = modo
+                Log.i(TAG, "superficie de vídeo: $modo")
+            }
+        }
+    }
+
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName, service: IBinder) {
             agent = (service as AgentService.LocalBinder).agent
@@ -128,6 +169,7 @@ class MainActivity : Activity() {
         a.loop.attach(
             findViewById(R.id.video_frame),
             findViewById(R.id.video_view),
+            findViewById(R.id.video_surface),
             findViewById(R.id.image_view),
         )
     }
@@ -163,11 +205,12 @@ class MainActivity : Activity() {
     }
 
     /**
-     * Captura lo que está pintando KioskCast. PixelCopy sólo fotografía lo nuestro sin
-     * pedir permiso, y con el vídeo en TextureView basta con la ventana: panel, imágenes y
-     * vídeo van en la misma jerarquía de vistas. Ver la pantalla entera —otra app tapando
-     * el kiosco— exigiría MediaProjection y su cuadro de consentimiento, que solo se
-     * puede pulsar a pie de pantalla.
+     * Captura lo que está pintando KioskCast. PixelCopy sólo fotografía lo nuestro sin pedir
+     * permiso. Con el vídeo en textura basta con la ventana; en SurfaceView va en una capa
+     * aparte y se le pide el fotograma al reproductor (ver LoopPlayer.videoFrame). Panel e
+     * imágenes siempre van por la ventana. Ver la pantalla entera —otra app tapando el kiosco—
+     * exigiría MediaProjection y su cuadro de consentimiento, que solo se puede pulsar a pie
+     * de pantalla.
      */
     private suspend fun captureJpeg(): Pair<String?, String?> {
         if (!visible) {

@@ -209,11 +209,13 @@ de prometer nada a un cliente.
   controla es el volumen maestro del aparato: si alguien baja al 20 % el TV con su mando, un
   `set 100` de la APK suena al 20 % del TV.
 - **Ver qué se ve** captura lo que pinta KioskCast, y eso tiene fronteras duras:
-  - Con la ventana del kiosco al frente se pide el fotograma a la `TextureView` y, si no hay
-    vídeo, se hace `PixelCopy` de la ventana. Cuando lo que suena es la emisión en **ventana
-    superpuesta** (ver «El agente en segundo plano») no hay ventana nuestra que copiar: se
-    fotografía la textura del reproductor y, para las imágenes, se dibuja la jerarquía de la
-    superposición. Medido en el TCL: el JPEG del cántico sale nítido con el launcher detrás.
+  - Manda la **ventana superpuesta** si está montada: es lo que el TV está viendo, y la
+    ventana de la `Activity` sigue viva debajo pero tapada, y `PixelCopy` de una ventana
+    tapada devuelve negro (medido en el TCL con el explorador Cx al frente: el panel sacaba
+    un cuadro negro justo cuando el kiosco estaba sujetado). Con la superposición puesta se
+    fotografía la textura del reproductor y, para las imágenes, se dibuja la jerarquía. Sin
+    superposición, se pide el fotograma a la `TextureView` y, si no hay vídeo, `PixelCopy` de
+    la ventana. Medido en el TCL: el JPEG del cántico sale nítido con el launcher detrás.
   - Si no hay ni ventana ni superposición se responde `ok:false` con el motivo en el ack; el
     panel lo muestra en vez de un cuadro negro.
   - El vídeo va en un `TextureView` dentro de `AspectRatioFrameLayout`, no en el
@@ -225,13 +227,24 @@ de prometer nada a un cliente.
     en pantalla, hace `PixelCopy` de la ventana.
   - Si la ventana está dormida o minimizada (pasa en WSA) `decorView.isShown` es falso y
     también se responde el motivo.
-  - **WSA no sirve para probar vídeo.** Su decodificador `OMX.android.latte.h264.decoder`
-    reproduce y suena, y la app renderiza a 30 fps, pero los fotogramas no llegan a ninguna
-    superficie visible: la ventana queda negra a ojo, y negro en `screencap`, en `PixelCopy`
-    y en `texture.getBitmap()`. No hay salida por software — WSA sólo anuncia ese códec para
-    `video/avc`, sin `c2.android.*` ni `OMX.google.*` de vídeo registrados—. Las imágenes
-    (GIF/PNG por `ImageView`) sí se ven, así que en WSA se prueba el protocolo, el panel y el
-    control; el vídeo se prueba en un TV de verdad.
+  - **WSA no ve el vídeo de Media3; sí ve el de la vía `web`.** Su decodificador
+    `OMX.android.latte.h264.decoder` reproduce y suena, y la app renderiza a 30 fps, pero los
+    fotogramas no llegan a ninguna superficie visible: la ventana queda negra a ojo, y negra en
+    `screencap`, en `PixelCopy` y en `texture.getBitmap()`. No hay salida por software — WSA
+    sólo anuncia ese códec para `video/avc`, ni `c2.android.*` ni `OMX.google.*` de vídeo
+    registrados—, ni siquiera con el registro ancho: el XML del fabricante
+    (`/vendor/etc/media_codecs_google_video.xml`) está recortado a mano, con los decodificadores
+    de vídeo de serie fuera y las codificadoras dentro, y la `.so` sigue en partición sin
+    registrar. Lo que sí funciona es `superficie=web` (`ReproductorWeb`): Chromium —el
+    `com.android.webview` que WSA trae, 118.0.5993.111— decodifica por CPU dentro de su propia
+    pila y pinta en una `View` normal, así que los píxeles viajan por el framebuffer de siempre y
+    se ven en la ventana y en `screencap`. Desde la 2.11 esa vía es la opción por defecto en
+    `Subsystem for Android` (`Prefs.viaPorDefecto`); en cualquier otro aparato sigue `tex`.
+    Su límite medido: con el kiosco sujetado la imagen va en la superposición, y ahí no hay
+    forma pública de fotografiar a Chromium (`View.draw` sale negro, pasar la vista a capa de
+    software tampoco la alcanza, y `WebView.createSnapshot()` está fuera del SDK y el sistema lo
+    vetoa por reflejo). La APK responde entonces `ok:false` con «vídeo del navegador: sin vista
+    previa» y el panel lo muestra; se ve igual en el aparato, sólo pierde la miniatura.
   - **No se ve la pantalla *entera* con otra app encima**: capturar lo que pinta *otra* app
     exige `MediaProjection`, que pide consentimiento interactivo en el TV en cada sesión. Lo
     que sí se ve es lo nuestro —la ventana del kiosco o la superposición—, que es lo que
@@ -316,6 +329,12 @@ Consecuencias medidas en el TCL (Android 11) con el launcher del fabricante al f
   TCL: se veía el fondo de la ventana superpuesta pero el reproductor no recibía superficie).
   Se le da un minuto de tregua cuando el panel acaba de lanzar otra app, para no taparle
   justo lo que pidió abrir.
+- La superposición **no come entradas**: la ventana se declara con `FLAG_NOT_TOUCHABLE` además
+  de `FLAG_NOT_FOCUSABLE` (desde la 2.8). Es una ventana que solo pinta, sin botones, y al ser
+  `MATCH_PARENT` tapaba toda la pantalla: con el kiosco puesto, el puntero no llegaba a nada de
+  lo de debajo y en WSA parecía que el ratón se había bloqueado. Su trabajo es tapar la imagen,
+  no el mando. Lo que sigue reteniendo el kiosco es la vigilancia de `KIOSCO`: si alguien mueve
+  algo por debajo y eso trae otra app al frente, el vigilante devuelve la pantalla en dos segundos.
 - La superposición se suelta sola si el kiosco no está sujetado: `STOP` la quita (no hay que
   dejar el TV tapado en negro) y, si alguien abre KioskCast, `takeUi()` la retira y las
   vistas de la ventana pasan a ser las del reproductor sin cortar el audio. Con el kiosco

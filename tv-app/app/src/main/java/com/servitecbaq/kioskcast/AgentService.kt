@@ -18,6 +18,7 @@ import android.os.Build
 import android.os.IBinder
 import android.provider.Settings
 import android.util.Log
+import android.view.SurfaceView
 import android.view.TextureView
 import android.view.View
 import android.view.ViewGroup
@@ -85,6 +86,7 @@ class AgentService : Service(), HubWsClient.Events {
         val root: View,
         val frame: AspectRatioFrameLayout,
         val texture: TextureView,
+        val surface: SurfaceView,
         val image: ImageView,
     )
 
@@ -98,7 +100,11 @@ class AgentService : Service(), HubWsClient.Events {
         super.onCreate()
         prefs = Prefs(this)
         cache = MediaCache(this)
-        loop = LoopPlayer(this)
+        loop = LoopPlayer(this).apply {
+            // La pieza en curso es lo que distingue una pantalla de otra en el panel: si sólo
+            // se cuenta en el heartbeat, dos kioscos con el mismo listado parecen gemelos.
+            alCambiarPieza = { ws?.sendState() }
+        }
         launchForeground()
         // Si el proceso murió con el kiosco sujetado, al volver lo retoma: el TV no se
         // libera solo porque el agente se cayera.
@@ -430,6 +436,8 @@ class AgentService : Service(), HubWsClient.Events {
         val frame = AspectRatioFrameLayout(this).apply { resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT }
         val texture = TextureView(this)
         frame.addView(texture, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        val surface = SurfaceView(this).apply { visibility = View.GONE }
+        frame.addView(surface, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         val image = ImageView(this).apply {
             scaleType = ImageView.ScaleType.FIT_CENTER
             visibility = View.GONE
@@ -440,13 +448,14 @@ class AgentService : Service(), HubWsClient.Events {
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
                 or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
         )
         return try {
             wm.addView(root, params)
-            overlay = OverlayViews(root, frame, texture, image)
-            loop.attach(frame, texture, image)
+            overlay = OverlayViews(root, frame, texture, surface, image)
+            loop.attach(frame, texture, surface, image)
             Log.i(TAG, "emisión en ventana superpuesta")
             true
         } catch (e: Exception) {
@@ -477,24 +486,25 @@ class AgentService : Service(), HubWsClient.Events {
     }
 
     /**
-     * Foto de lo que se esté viendo: la ventana del kiosco si está abierta y pinta; si no,
-     * la superposición. El panel tiene que ver la emisión real, no un «no hay ventana».
+     * Foto de lo que se esté viendo. Si la superposición está montada, ésa es la pantalla: la
+     * ventana del kiosco sigue viva debajo pero ya no pinta, y PixelCopy de una ventana tapada
+     * devuelve negro (medido en el TCL con el navegador por delante). Sin superposición es lo
+     * que enseñe la Activity, y si no hay ninguna de las dos, el error.
      */
     private suspend fun shot(): Pair<String?, String?> {
-        val target = ui
-        if (target != null) {
-            val (b64, error) = target.snap()
-            if (b64 != null) return b64 to null
-            if (overlay == null) return null to error
-        }
-        return overlayShot()
+        if (overlay != null) return overlayShot()
+        val target = ui ?: return null to "el kiosco no tiene ventana abierta"
+        val (b64, error) = target.snap()
+        if (b64 != null) return b64 to null
+        return null to error
     }
 
     /**
-     * La superposición no es una ventana de la app, así que PixelCopy no la alcanza. Para el
-     * vídeo se pide el fotograma a la propia TextureView (su contenido vive en una capa de
-     * hardware: dibujarla sobre un Canvas normal sale negro, medido en el TCL); para la imagen
-     * sí vale dibujar la jerarquía, que es dibujo ordinario.
+     * La superposición no es una ventana de la app, así que PixelCopy por la ventana no la
+     * alcanza. El vídeo se lo pide el reproductor a su propia superficie (bitmap de la textura,
+     * o PixelCopy del SurfaceView según cómo se esté pintando): dibujar la jerarquía sobre un
+     * Canvas normal sale negro, medido en el TCL. Para la imagen sí vale dibujarla, que es
+     * dibujo ordinario.
      */
     private suspend fun overlayShot(): Pair<String?, String?> = withContext(Dispatchers.Main) {
         val o = overlay ?: return@withContext null to "el kiosco no tiene ventana abierta"
@@ -511,6 +521,7 @@ class AgentService : Service(), HubWsClient.Events {
         val w = o.root.width
         val h = o.root.height
         if (w < 2 || h < 2) return@withContext null to "la superposición todavía no pinta"
+        if (loop.fotoSinCapa()) return@withContext null to "vídeo del navegador: sin vista previa"
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         try {
             o.root.draw(Canvas(bmp))

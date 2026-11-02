@@ -5,9 +5,10 @@
     android:layout_height="match_parent"
     android:background="@color/canvas">
 
-    <!-- Vídeo en TextureView, no en SurfaceView: la SurfaceView se compone fuera de la
-         ventana y en WSA (y en algunos emuladores) sale negro. Con TextureView el vídeo
-         viaja por la jerarquía normal de vistas, se ve y PixelCopy lo captura con la ventana. -->
+    <!-- Vídeo: la textura es la vía normal (viaja por la jerarquía de vistas y PixelCopy la
+         alcanza). El SurfaceView de al lado está apagado salvo en `superficie sv`, que es la
+         vía de respaldo para los aparatos cuyo decodificador entrega la imagen en una capa
+         que la textura no muestrea (WSA: decodifica a 30 fps y no pinta nada). -->
     <androidx.media3.ui.AspectRatioFrameLayout
         android:id="@+id/video_frame"
         android:layout_width="match_parent"
@@ -18,6 +19,12 @@
             android:id="@+id/video_view"
             android:layout_width="match_parent"
             android:layout_height="match_parent" />
+
+        <SurfaceView
+            android:id="@+id/video_surface"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:visibility="gone" />
     </androidx.media3.ui.AspectRatioFrameLayout>
 
     <ImageView
