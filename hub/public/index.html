@@ -717,16 +717,75 @@ function mediaPicker(checked = []) {
     <div class="muted" id="pempty" style="display:${media.length ? 'none' : 'block'}; padding:18px; text-align:center">No hay medios subidos todavía.</div>`;
 }
 
-function openBroadcast(targets, title) {
-  const anySel = targets && targets.length;
+function destinoPicker(targets) {
+  const fijas = targets && targets.length ? new Set(targets.map(String)) : null;
+  const enLinea = screens.filter((s) => s.online);
+  const modo = fijas ? 'pantallas' : 'todas';
+  return `
+    <div class="field"><label>Dónde</label>
+      <div class="picker">
+        <label class="prow"><input type="radio" name="bcdest" value="todas" ${modo === 'todas' ? 'checked' : ''}>
+          <i data-lucide="tv"></i><span class="pn">Todas las pantallas</span>
+          <span class="pt">${enLinea.length} en línea</span></label>
+        ${groups.length ? `<label class="prow"><input type="radio" name="bcdest" value="grupo" ${modo === 'grupo' ? 'checked' : ''}>
+          <i data-lucide="users"></i><span class="pn">Un grupo de pantallas</span>
+          <span class="pt">${groups.length} grupo(s)</span></label>` : ''}
+        <label class="prow"><input type="radio" name="bcdest" value="pantallas" ${modo === 'pantallas' ? 'checked' : ''}>
+          <i data-lucide="hand"></i><span class="pn">Pantallas concretas</span>
+          <span class="pt">${fijas ? fijas.size + ' elegida(s)' : enLinea.length + ' en línea'}</span></label>
+      </div>
+      <div class="picker" id="bc-grupos" style="display:${modo === 'grupo' ? '' : 'none'}; margin-top:8px">
+        ${groups.map((g) => `
+          <label class="prow"><input type="checkbox" value="${g.id}">
+            <i data-lucide="users"></i><span class="pn">${esc(g.name)}</span>
+            <span class="pt">${g.members.filter((id) => enLinea.some((s) => s.id === id)).length}/${g.members.length} en línea</span></label>`).join('')}
+      </div>
+      <div class="picker" id="bc-pants" style="display:${modo === 'pantallas' ? '' : 'none'}; margin-top:8px">
+        ${enLinea.length ? enLinea.map((s) => `
+          <label class="prow"><input type="checkbox" value="${esc(s.id)}" ${fijas && fijas.has(s.id) ? 'checked' : ''}>
+            <i data-lucide="tv"></i><span class="pn">${esc(s.name)}</span>
+            <span class="pt">${esc((s.groups || []).join(', '))}</span></label>`).join('')
+          : '<div class="prow"><span class="pt">Ninguna pantalla en línea.</span></div>'}
+      </div>
+    </div>`;
+}
+
+// Las tres opciones comparten el mismo hueco: lo que se emite es siempre el mismo PLAY_LOOP,
+// cambia sólo la lista de destino que se manda en `targets`.
+function destinosElegidos() {
+  const radio = document.querySelector('input[name=bcdest]:checked');
+  const modo = radio ? radio.value : 'todas';
+  if (modo === 'todas') return null;
+  const ids = modo === 'grupo'
+    ? [...document.querySelectorAll('#bc-grupos input:checked')].flatMap((i) => (groups.find((g) => String(g.id) === i.value) || {}).members || [])
+    : [...document.querySelectorAll('#bc-pants input:checked')].map((i) => i.value);
+  return { modo, ids: [...new Set(ids.map(String))] };
+}
+
+function openBroadcast(targets, title, medios = []) {
   openModal(`
-    <h2>${esc(title || (anySel ? 'Emitir en las seleccionadas' : 'Emitir en todas'))}</h2>
-    <div class="msub">${anySel ? targets.length + ' pantalla(s)' : 'Todas las pantallas en línea'}</div>
-    <div class="field"><label>Medios (orden de reproducción)</label>${mediaPicker()}</div>
+    <h2>${esc(title || 'Emitir')}</h2>
+    <div class="msub" id="bc-sub"></div>
+    ${destinoPicker(targets)}
+    <div class="field"><label>Medios (orden de reproducción)</label>${mediaPicker(medios)}</div>
     <div class="macts">
       <button class="btn" onclick="closeModal()">Cancelar</button>
       <button class="btn pri" id="bcast-go"><i data-lucide="send"></i>Emitir</button>
     </div>`);
+  const refrescoSub = () => {
+    const d = destinosElegidos();
+    const n = screens.filter((s) => s.online).length;
+    $('bc-sub').textContent = !d ? `Todas las pantallas en línea (${n})`
+      : d.ids.length ? `${d.modo === 'grupo' ? 'Grupo' : 'Pantallas'}: ${d.ids.map(screenLabel).join(', ')}`
+        : 'Nada elegido todavía';
+  };
+  document.querySelectorAll('input[name=bcdest]').forEach((r) => r.addEventListener('change', () => {
+    $('bc-grupos').style.display = r.value === 'grupo' && r.checked ? '' : 'none';
+    $('bc-pants').style.display = r.value === 'pantallas' && r.checked ? '' : 'none';
+    refrescoSub();
+  }));
+  document.querySelectorAll('#bc-grupos input, #bc-pants input').forEach((i) => i.addEventListener('change', refrescoSub));
+  refrescoSub();
   const filter = $('mfilter');
   if (filter) filter.addEventListener('input', () => {
     const q = filter.value.toLowerCase();
@@ -735,8 +794,10 @@ function openBroadcast(targets, title) {
   $('bcast-go').addEventListener('click', async () => {
     const names = [...document.querySelectorAll('#prows input:checked')].map((i) => i.value);
     if (!names.length) return say('Elige al menos un medio', true);
+    const d = destinosElegidos();
+    if (d && !d.ids.length) return say(d.modo === 'grupo' ? 'Elige al menos un grupo' : 'Elige al menos una pantalla', true);
     const body = { playlist: names };
-    if (anySel) body.targets = targets;
+    if (d) body.targets = d.ids;
     const j = await api('/api/screens/broadcast', {
       method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body) });
     // No se corta la emisión: si eligió una pieza que el TV no decodifica, se le dice por qué
@@ -1025,10 +1086,7 @@ function renderLists() {
       </tr>`).join('')}</tbody>`;
   t.querySelectorAll('[data-emit]').forEach((b) => b.addEventListener('click', () => {
     const p = playlists.find((x) => x.name === b.dataset.emit);
-    openBroadcast(null, `Emitir «${p.name}» en todas`);
-    [...document.querySelectorAll('#prows input')].forEach((i) => {
-      if (p.items.includes(i.value)) i.checked = true;
-    });
+    openBroadcast(null, `Emitir «${p.name}»`, p.items);
   }));
   t.querySelectorAll('[data-del]').forEach((b) => b.addEventListener('click', async () => {
     const id = b.dataset.del;
