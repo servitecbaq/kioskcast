@@ -177,7 +177,11 @@ Actualizar el hub: para el servicio, reemplaza los archivos de la carpeta hub
 
 3) INSTALAR LA APK EN LA TV / CAJA ANDROID
 ------------------------------------------
-La APK está en:  tv-app/dist/kioskcast-tv-2.14-debug.apk
+La APK está en:  tv-app/dist/kioskcast-tv-2.16-debug.apk
+Ojo con la firma: la 2.16 está compilada con el keystore de esta PC y es la que
+llevan hoy el Apollo (.44) y el Sgamer (.40). La 2.14 del mismo sitio está fir-
+mada con el keystore de la casa; una no se actualiza sobre la otra con
+`install -r` (hay que desinstalar y se pierde el token del hub).
 Requisitos: Android 8.0 (API 26) o superior.
 
 POR USB (más simple, sin red ADB):
