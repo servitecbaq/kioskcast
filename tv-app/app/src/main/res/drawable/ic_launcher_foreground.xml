@@ -4,10 +4,31 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
+    <!-- Marco de la pantalla, abierto en la esquina inferior izquierda -->
+    <path
+        android:strokeColor="#3FC7C7"
+        android:strokeWidth="6"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M18,58 L18,27 A7,7 0 0 1 25,20 L83,20 A7,7 0 0 1 90,27 L90,67 A7,7 0 0 1 83,74 L40,74" />
+    <!-- Punto de emisión -->
     <path
         android:fillColor="#3FC7C7"
-        android:pathData="M8,39 L68,9 L86,18 L34,44 L52,53 L52,71 L8,49 Z" />
+        android:pathData="M21,66 a5,5 0 1,0 10,0 a5,5 0 1,0 -10,0 Z" />
+    <!-- Las tres líneas curvas -->
     <path
-        android:fillColor="#3FC7C7"
-        android:pathData="M104,73 L44,103 L26,94 L78,68 L60,59 L60,41 L104,63 Z" />
+        android:strokeColor="#3FC7C7"
+        android:strokeWidth="6"
+        android:strokeLineCap="round"
+        android:pathData="M26,52 A14,14 0 0 1 40,66" />
+    <path
+        android:strokeColor="#3FC7C7"
+        android:strokeWidth="6"
+        android:strokeLineCap="round"
+        android:pathData="M26,40 A26,26 0 0 1 52,66" />
+    <path
+        android:strokeColor="#3FC7C7"
+        android:strokeWidth="6"
+        android:strokeLineCap="round"
+        android:pathData="M26,28 A38,38 0 0 1 64,66" />
 </vector>
