@@ -14,6 +14,8 @@ import express from 'express';
 import multer from 'multer';
 import Database from 'better-sqlite3';
 import { WebSocketServer } from 'ws';
+import { analizarArchivo, textoAnalisis } from './analizar-medio.js';
+import { obtenerFfmpeg, recodificar, objetivoDe } from './recodificar.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = __dirname;
@@ -21,6 +23,8 @@ const DATA_DIR = path.join(ROOT, 'data');
 const PUBLIC_DIR = path.join(ROOT, 'public');
 const MEDIA_DIR = path.join(PUBLIC_DIR, 'media');
 const SHOTS_DIR = path.join(DATA_DIR, 'shots');
+const TMP_DIR = path.join(DATA_DIR, 'uploads');
+const BIN_DIR = path.join(ROOT, 'bin');
 const SECRET_FILE = path.join(DATA_DIR, 'hub-secret.json');
 const DB_FILE = path.join(DATA_DIR, 'kioskcast.db');
 
@@ -46,9 +50,13 @@ const SESSION_COOKIE = 'kc_session';
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 const MAX_LOGIN_FAILS = 5;
 const LOGIN_LOCK_MS = 5 * 60 * 1000;
+const NIVEL_ADMIN = 'admin';
+const NIVEL_USUARIO = 'usuario';
+const NOMBRES_OK = /^[a-z0-9][a-z0-9._-]{1,31}$/;
 
 fs.mkdirSync(DATA_DIR, { recursive: true });
 fs.mkdirSync(MEDIA_DIR, { recursive: true });
+fs.mkdirSync(TMP_DIR, { recursive: true });
 fs.mkdirSync(SHOTS_DIR, { recursive: true });
 
 // ---------------------------------------------------------------- secreto del hub
@@ -74,8 +82,6 @@ function loadAuth() {
   } catch { /* archivo roto: se regenera con --set-password */ }
   return null;
 }
-const AUTH = loadAuth();
-
 function hashPassword(password, saltHex) {
   return crypto.scryptSync(String(password), Buffer.from(saltHex, 'hex'), 64).toString('hex');
 }
@@ -87,10 +93,92 @@ function askPassword(rl, q) {
   });
 }
 
+/** Sal nueva por contraseña y su hash scrypt de 64 bytes; es la única forma de fabricarlos. */
+function nuevaCredencial(password) {
+  const salt = crypto.randomBytes(16).toString('hex');
+  return { salt, hash: hashPassword(password, salt) };
+}
+
+/** Reserva para el instalador. La cuenta que de verdad abre el portal vive en SQLite. */
+function escribirAuth(user, cred) {
+  fs.writeFileSync(AUTH_FILE, JSON.stringify({ user, salt: cred.salt, hash: cred.hash, updated: Date.now() }, null, 2) + '\n');
+}
+
+/**
+ * Las cuentas viven en SQLite; auth.json queda como estaba (lo lee el instalador y sirve de
+ * arranque la primera vez). Este es el único sitio donde se crea el esquema de cuentas, para
+ * que lo usen igual el servicio y el comando de consola.
+ */
+const SQL_CUENTAS = `
+  CREATE TABLE IF NOT EXISTS users (
+    user TEXT PRIMARY KEY,
+    salt TEXT NOT NULL,
+    hash TEXT NOT NULL,
+    role TEXT NOT NULL DEFAULT 'usuario',
+    gestionar INTEGER NOT NULL DEFAULT 0,
+    activo INTEGER NOT NULL DEFAULT 1,
+    creado INTEGER NOT NULL DEFAULT 0,
+    ultimo_acceso INTEGER NOT NULL DEFAULT 0
+  );
+  CREATE TABLE IF NOT EXISTS permisos (
+    user TEXT NOT NULL,
+    screen TEXT NOT NULL,
+    nivel TEXT NOT NULL DEFAULT 'usar',
+    PRIMARY KEY (user, screen)
+  );
+`;
+function prepararCuentas(bd) {
+  bd.exec(SQL_CUENTAS);
+  if (bd.prepare('SELECT COUNT(*) AS n FROM users').get().n) return;
+  const heredada = loadAuth();
+  if (heredada) {
+    bd.prepare(`INSERT INTO users (user, salt, hash, role, gestionar, activo, creado)
+      VALUES (?, ?, ?, 'admin', 1, 1, ?)`).run(String(heredada.user).toLowerCase(), heredada.salt, heredada.hash, Date.now());
+  }
+}
+
+/**
+ * El CLI (que corre sin el servidor levantado) abre su propia conexión puntual y deja la
+ * cuenta lista: actualiza el password si el usuario ya existe y, si no, lo crea. El primero
+ * que hay en un hub nuevo entra como administrador, porque si no nadie podría crear a los
+ * demás.
+ */
+function fijarCuenta(user, salt, hash) {
+  const bd = new Database(DB_FILE);
+  try {
+    bd.pragma('busy_timeout = 4000');
+    prepararCuentas(bd);
+    if (bd.prepare('UPDATE users SET salt = ?, hash = ? WHERE user = ?').run(salt, hash, user).changes) return 'actualizada';
+    const rol = bd.prepare('SELECT COUNT(*) AS n FROM users').get().n ? NIVEL_USUARIO : NIVEL_ADMIN;
+    bd.prepare(`INSERT INTO users (user, salt, hash, role, gestionar, activo, creado)
+      VALUES (?, ?, ?, ?, 1, 1, ?)`).run(user, salt, hash, rol, Date.now());
+    return rol === NIVEL_ADMIN ? 'creada como administrador' : 'creada';
+  } finally { bd.close(); }
+}
+
+/**
+ * Lo que hacen iguales las dos vías de consola. El orden importa: primero la cuenta en SQLite
+ * y después la reserva en auth.json, porque al revés `prepararCuentas()` migra el auth.json
+ * recién escrito y el comando anuncia «actualizada» una cuenta que se acaba de crear.
+ */
+function cuentaDeConsola(user, password) {
+  const nombre = String(user || '').trim().toLowerCase();
+  if (!NOMBRES_OK.test(nombre)) {
+    return { error: 'el usuario admite 2 a 32 caracteres: minúsculas, números, punto, guion bajo o medio' };
+  }
+  if (String(password || '').length < 6) {
+    return { error: 'la contraseña necesita al menos 6 caracteres' };
+  }
+  const cred = nuevaCredencial(password);
+  const how = fijarCuenta(nombre, cred.salt, cred.hash);
+  escribirAuth(nombre, cred);
+  return { nombre, how };
+}
+
 if (process.argv.includes('--set-password')) {
   const i = process.argv.indexOf('--set-password');
   const arg = process.argv[i + 1];
-  const user = (arg && !arg.startsWith('-')) ? arg : 'servitecbaq';
+  const user = ((arg && !arg.startsWith('-')) ? arg : 'servitecbaq').trim().toLowerCase();
   let password = '';
   if (process.stdin.isTTY && process.stdout.isTTY) {
     const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
@@ -106,10 +194,46 @@ if (process.argv.includes('--set-password')) {
     password = Buffer.concat(chunks).toString('utf8').split(/\r?\n/)[0].trim();
     if (!password) { console.log('Sin entrada. Ejecútalo en una terminal.'); process.exit(1); }
   }
-  const salt = crypto.randomBytes(16).toString('hex');
-  const auth = { user, salt, hash: hashPassword(password, salt), updated: Date.now() };
-  fs.writeFileSync(AUTH_FILE, JSON.stringify(auth, null, 2) + '\n');
-  console.log(`Contraseña del portal guardada para «${user}» en hub/data/auth.json (no se versiona).`);
+  const r = cuentaDeConsola(user, password);
+  if (r.error) { console.log(r.error); process.exit(1); }
+  console.log(`Contraseña del portal ${r.how} para «${r.nombre}» (la cuenta vive en hub\\data\\kioskcast.db, auth.json queda de reserva; nada en claro).`);
+  process.exit(0);
+}
+
+/**
+ * Sin consola, para el instalador: `node server.js --init-auth "<usuario>" "<contraseña>"`.
+ * Escribe la cuenta en data/kioskcast.db y deja el secreto de las APK en data/hub-secret.json (se
+ * crea al cargar el módulo), sale con 0 si todo fue bien y con 2 si le falta un argumento o la
+ * contraseña es corta — el instalador se basa en eso para avisar.
+ * En lugar de la contraseña se puede poner `-` (se lee por stdin) o `@ruta` (se lee de ese
+ * archivo, primera línea). Las dos vías sirven para lo mismo: que el secreto no viaje escrito en
+ * la línea de procesos de Windows, donde lo leería cualquiera con un Get-CimInstance.
+ */
+if (process.argv.includes('--init-auth')) {
+  const i = process.argv.indexOf('--init-auth');
+  const user = String(process.argv[i + 1] ?? '').trim().toLowerCase();
+  let password = process.argv[i + 2];
+  const falla = (mensaje) => { console.error(`init-auth: ${mensaje}`); process.exit(2); };
+  if (!user) falla('falta el usuario. Uso: node server.js --init-auth "<usuario>" "<contraseña>"');
+  if (password === undefined) falla('falta la contraseña.');
+  const primeraLinea = (texto) => String(texto).replace(/^﻿/, '').split(/\r?\n/)[0];
+  if (password === '-') {
+    const chunks = [];
+    for await (const chunk of process.stdin) chunks.push(chunk);
+    password = primeraLinea(Buffer.concat(chunks).toString('utf8'));
+  } else if (password.startsWith('@')) {
+    const ruta = password.slice(1);
+    let crudo;
+    try { crudo = fs.readFileSync(ruta, 'utf8'); } catch { falla(`no se puede leer el archivo de la contraseña: ${ruta}`); }
+    password = primeraLinea(crudo);
+    try { fs.rmSync(ruta, { force: true }); } catch { /* lo borra el instalador al terminar */ }
+  } else {
+    password = String(password);
+  }
+  if (password.length < 6) falla('la contraseña necesita al menos 6 caracteres.');
+  const r = cuentaDeConsola(user, password);
+  if (r.error) falla(r.error);
+  console.log(`Portal listo para «${r.nombre}» (cuenta ${r.how}): ${path.relative(ROOT, DB_FILE)} y ${path.relative(ROOT, SECRET_FILE)}.`);
   process.exit(0);
 }
 
@@ -123,13 +247,19 @@ function sessionTokenOf(cookieHeader) {
   return m ? m[1] : null;
 }
 
-function hasSession(req) {
+/**
+ * La cookie sólo da derecho a un nombre; los permisos se leen en cada petición, así que
+ * retirar una concesión o desactivar una cuenta corta de raíz lo que puede hacer abierta
+ * por muy válida que siga la sesión.
+ */
+function usuarioDePeticion(req) {
   const token = sessionTokenOf(req.headers.cookie);
-  if (!token) return false;
+  if (!token) return null;
   const s = sessions.get(token);
-  if (!s) return false;
-  if (Date.now() > s.expires) { sessions.delete(token); return false; }
-  return true;
+  if (!s || Date.now() > s.expires) { if (s) sessions.delete(token); return null; }
+  const u = cuentaActiva(s.user);
+  if (!u) { sessions.delete(token); return null; }
+  return u;
 }
 
 // ---------------------------------------------------------------- IP local en la LAN
@@ -196,6 +326,13 @@ db.prepare('UPDATE screens SET connected = 0').run();
 if (db.prepare(`SELECT 1 FROM pragma_table_info('playlists') WHERE name = 'duration'`).get()) {
   db.exec('ALTER TABLE playlists DROP COLUMN duration');
 }
+// El análisis del vídeo (resolución, tasa, perfil/nivel y su veredicto) llegó después de la
+// primera tabla de medios: en una base de datos ya creada hay que añadir las columnas.
+for (const [col, def] of [['video_info', "TEXT DEFAULT ''"], ['veredicto', "TEXT DEFAULT ''"]]) {
+  if (!db.prepare(`SELECT 1 FROM pragma_table_info('media') WHERE name = ?`).get(col)) {
+    db.exec(`ALTER TABLE media ADD COLUMN ${col} ${def}`);
+  }
+}
 // bases de datos de versiones anteriores: estas columnas llegaron con el control remoto
 for (const [col, decl] of [
   ['volume', "TEXT DEFAULT ''"],
@@ -204,6 +341,65 @@ for (const [col, decl] of [
 ]) {
   if (!db.prepare(`SELECT 1 FROM pragma_table_info('screens') WHERE name = ?`).get(col)) {
     db.exec(`ALTER TABLE screens ADD COLUMN ${col} ${decl}`);
+  }
+}
+
+// ---------------------------------------------------------------- cuentas del portal
+//
+// Un «usuario» normal no ve más pantallas que las concedidas, y el nivel «ver» no deja
+// emitir: sólo sigue el estado. La biblioteca de medios se comparte, pero subirla, borrarla
+// o recodificarla pide el marcado «gestionar» (lo tiene el admin por defecto).
+prepararCuentas(db);
+
+const qCuenta = db.prepare('SELECT user, salt, hash, role, gestionar, activo FROM users WHERE user = ?');
+const qFicha = db.prepare('SELECT user, role, gestionar, activo, creado, ultimo_acceso FROM users WHERE user = ?');
+const qLista = db.prepare('SELECT user, role, gestionar, activo, creado, ultimo_acceso FROM users ORDER BY user');
+const qNivel = db.prepare('SELECT nivel FROM permisos WHERE user = ? AND screen = ?');
+const qPermisosDe = db.prepare('SELECT screen, nivel FROM permisos WHERE user = ?');
+const insCuenta = db.prepare(`INSERT INTO users (user, salt, hash, role, gestionar, activo, creado)
+  VALUES (?, ?, ?, ?, ?, 1, ?)`);
+const upPass = db.prepare('UPDATE users SET salt = ?, hash = ? WHERE user = ?');
+const upFlags = db.prepare('UPDATE users SET role = ?, gestionar = ?, activo = ? WHERE user = ?');
+const upUltimo = db.prepare('UPDATE users SET ultimo_acceso = ? WHERE user = ?');
+const delCuenta = db.prepare('DELETE FROM users WHERE user = ?');
+const delPermisos = db.prepare('DELETE FROM permisos WHERE user = ?');
+const insPermiso = db.prepare('INSERT OR REPLACE INTO permisos (user, screen, nivel) VALUES (?, ?, ?)');
+
+/** Sin salt ni hash: lo que viaja por la API y lo que se compara con una petición. */
+function cuentaActiva(nombre) {
+  const u = qFicha.get(String(nombre || '').toLowerCase());
+  if (!u || !u.activo) return null;
+  return { user: u.user, role: u.role, gestionar: u.gestionar === 1, creado: u.creado, ultimoAcceso: u.ultimo_acceso };
+}
+
+/** «admin» puede con todo; el resto sólo con las pantallas que tengan fila en permisos. */
+function nivelDe(usuario, deviceId) {
+  if (!usuario) return null;
+  if (usuario.role === NIVEL_ADMIN) return 'usar';
+  const r = qNivel.get(usuario.user, String(deviceId));
+  return r ? r.nivel : null;
+}
+const puedeVer = (u, id) => !!nivelDe(u, id);
+const puedeUsar = (u, id) => nivelDe(u, id) === 'usar';
+const puedeGestionar = (u) => !!u && (u.role === NIVEL_ADMIN || u.gestionar);
+const esAdmin = (u) => !!u && u.role === NIVEL_ADMIN;
+
+/** Tarjetas que le tocan a esta cuenta: las suyas, cada una con su nivel. */
+function pantallasPara(usuario, filas) {
+  const todas = filas || screenRows();
+  if (esAdmin(usuario)) return todas.map((s) => ({ ...s, nivel: 'usar' }));
+  return todas.filter((s) => puedeVer(usuario, s.id)).map((s) => ({ ...s, nivel: nivelDe(usuario, s.id) }));
+}
+
+/** Sacar a una cuenta de sus sesiones y de sus WebSocket de panel. */
+function cerrarSesiones(nombre, exceptoToken) {
+  for (const [token, s] of sessions) {
+    if (s.user === nombre && token !== exceptoToken) sessions.delete(token);
+  }
+  for (const ws of panels.keys()) {
+    // La sesión que se conserva (la suya propia al cambiar contraseña) no se le corta:
+    // si no, el portal se va al acceso con la cookie buena y parece que se ha caído.
+    if (ws.kcUser === nombre && ws.kcToken !== exceptoToken) { try { ws.close(4003, 'sesión cerrada'); } catch {} }
   }
 }
 
@@ -219,13 +415,35 @@ function addLog(who, text) {
 
 // ---------------------------------------------------------------- estado en vivo de los TV
 const tvs = new Map();      // deviceId -> { ws, name, model, ip, lastSeen, lastMsg }
-const panels = new Set();   // WebSocket del panel
+const panels = new Map();   // WebSocket del panel -> nombre de la cuenta
 let cmdSeq = 0;
 const pending = new Map();  // id -> { deviceId, name, action, at }
 
+/**
+ * Cada cuenta recibe sólo lo que le compete: el admin ve todo; el resto, sus tarjetas y los
+ * avisos de esas pantallas. El registro del hub es del admin porque nombra todas las
+ * instalaciones, incluidas las que un usuario no debe saber que existen.
+ */
+function mensajePara(usuario, msg) {
+  if (!usuario) return null;
+  switch (msg.type) {
+    // También el admin pasa por aquí: sus tarjetas llevan `nivel: 'usar'`, que es lo que
+    // el panel lee para pintar los mandos. Devolverlas crudas le dejaría sin botones.
+    case 'screens': return { ...msg, screens: pantallasPara(usuario, msg.screens) };
+    case 'ack': return puedeVer(usuario, msg.screenId) ? msg : null;
+    case 'log': return esAdmin(usuario) ? msg : null;
+    default: return msg;   // media y media_index: la biblioteca es compartida
+  }
+}
+
 function broadcastToPanels(msg) {
-  const data = JSON.stringify(msg);
-  for (const ws of panels) if (ws.readyState === ws.OPEN) ws.send(data);
+  for (const ws of panels.keys()) {
+    if (ws.readyState !== ws.OPEN) continue;
+    const u = cuentaActiva(ws.kcUser);
+    if (!u) continue;
+    const propio = mensajePara(u, msg);
+    if (propio) ws.send(JSON.stringify(propio));
+  }
 }
 
 function screenRows() {
@@ -257,6 +475,22 @@ function pushScreens() {
   broadcastToPanels({ type: 'screens', screens: screenRows() });
 }
 
+/**
+ * Índice de medios: las huellas que hoy existen en el hub. Se manda a cada pantalla al
+ * conectar y cada vez que la lista cambia (subida, borrado, arranque). Sin esto, un vídeo
+ * borrado se queda de por vida en la caché del aparato y reaparece en cuanto una emisión
+ * nueva no llega a arrancar: la pantalla sigue sonando con lo que ya no está.
+ */
+function pushMediaIndex() {
+  const hashes = db.prepare('SELECT sha256 FROM media').all().map((r) => r.sha256);
+  for (const tv of tvs.values()) {
+    if (tv.ws.readyState === 1) {
+      try { tv.ws.send(JSON.stringify({ type: 'media_index', hashes })); } catch {}
+    }
+  }
+  broadcastToPanels({ type: 'media_index', hashes });
+}
+
 /** Node anota las IPv4 como mapeadas (::ffff:192.168…); el panel quiere una IP legible. */
 function cleanIp(addr) {
   const s = String(addr || '');
@@ -277,8 +511,21 @@ function mediaTypeOf(name) {
   return 'other';
 }
 
-function mediaUrl(name) {
-  return `http://${HUB_IP}:${PORT}/media/${encodeURIComponent(name)}`;
+/**
+ * URL de un medio. Lleva la huella en la query a propósito: el nombre se puede volver a
+ * usar (se libera al borrar), y sin el `?v=` cualquier caché —la del navegador del panel,
+ * la de un WebView— serviría el vídeo viejo que ya no existe durante una hora.
+ * Con la huella en la URL, cada contenido es una dirección distinta y se puede caching
+ * permanente.
+ */
+function mediaPath(m) {
+  // `sha256` es la columna de la base de datos; `hash` el campo de la pieza ya armada que
+  // viaja por el WebSocket (deliver la reescribe por pantalla).
+  return `/media/${encodeURIComponent(m.name)}?v=${m.sha256 || m.hash}`;
+}
+
+function mediaUrl(m, host) {
+  return `http://${host || HUB_IP}:${PORT}${mediaPath(m)}`;
 }
 
 // Las capturas de pantalla viven en data/ (no en public/): solo las ve el panel, con sesión.
@@ -290,9 +537,20 @@ function shotPath(deviceId) {
 }
 
 // ---------------------------------------------------------------- comandos hacia un TV
+/**
+ * Media: se reescribe la URL de cada pieza con la dirección por la que ESA pantalla ve el
+ * hub (la IP local del socket). HUB_IP es la interfaz que el arranque eligió; si el hub
+ * tiene varias tarjetas o cambió de IP, una URL única para todas no cuadra con el host al
+ * que la pantalla está conectada y el agente rechazaría la descarga — con la lista anterior
+ * (ya borrada del hub) siguiendo en pantalla.
+ */
 function deliver(tv, action, extra = {}) {
   const id = `c${++cmdSeq}`;
-  const msg = { type: 'command', id, action, ...extra };
+  const payload = { ...extra };
+  if (Array.isArray(payload.playlist)) {
+    payload.playlist = payload.playlist.map((p) => ({ ...p, url: mediaUrl(p, tv.hubHost || HUB_IP) }));
+  }
+  const msg = { type: 'command', id, action, ...payload };
   try {
     tv.ws.send(JSON.stringify(msg));
   } catch {
@@ -324,12 +582,18 @@ app.post('/api/login', (req, res) => {
   const ip = req.socket.remoteAddress || '?';
   const f = loginFails.get(ip);
   if (f && f.until > Date.now()) return res.status(429).json({ error: 'demasiados intentos; espera unos minutos' });
-  if (!AUTH) return res.status(400).json({ error: 'el hub aún no tiene contraseña: ejecuta «node server.js --set-password»' });
-  const user = String(req.body.user || '').trim();
+  if (!db.prepare('SELECT COUNT(*) AS n FROM users').get().n) {
+    return res.status(400).json({ error: 'el hub aún no tiene cuentas: ejecuta «node server.js --set-password»' });
+  }
+  const user = String(req.body.user || '').trim().toLowerCase();
   const password = String(req.body.password || '');
-  const given = Buffer.from(hashPassword(password, AUTH.salt), 'hex');
-  const expected = Buffer.from(AUTH.hash, 'hex');
-  const ok = user === AUTH.user && given.length === expected.length && crypto.timingSafeEqual(given, expected);
+  const c = qCuenta.get(user);
+  let ok = false;
+  if (c && c.activo) {
+    const given = Buffer.from(hashPassword(password, c.salt), 'hex');
+    const expected = Buffer.from(c.hash, 'hex');
+    ok = given.length === expected.length && crypto.timingSafeEqual(given, expected);
+  }
   if (!ok) {
     const fresh = !f || (f.until && f.until <= Date.now());
     const n = (fresh ? 0 : f.n) + 1;
@@ -339,10 +603,11 @@ app.post('/api/login', (req, res) => {
   }
   loginFails.delete(ip);
   const token = crypto.randomBytes(24).toString('hex');
-  sessions.set(token, { user, expires: Date.now() + SESSION_TTL_MS });
+  sessions.set(token, { user: c.user, expires: Date.now() + SESSION_TTL_MS });
+  upUltimo.run(Date.now(), c.user);
   res.setHeader('Set-Cookie', `${SESSION_COOKIE}=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${Math.round(SESSION_TTL_MS / 1000)}`);
-  addLog('panel', `sesión iniciada (${user})`);
-  res.json({ ok: true });
+  addLog(c.user, 'sesión iniciada');
+  res.json({ ok: true, user: c.user, role: c.role });
 });
 
 app.post('/api/logout', (req, res) => {
@@ -353,29 +618,43 @@ app.post('/api/logout', (req, res) => {
 });
 
 app.get('/api/me', (req, res) => {
-  const token = sessionTokenOf(req.headers.cookie);
-  const s = token ? sessions.get(token) : null;
-  if (!s || Date.now() > s.expires) return res.status(401).json({ error: 'sin sesión' });
-  res.json({ ok: true, user: s.user });
+  const u = usuarioDePeticion(req);
+  if (!u) return res.status(401).json({ error: 'sin sesión' });
+  res.json({ ok: true, user: u.user, role: u.role, gestionar: u.gestionar });
 });
 
 app.use('/api', (req, res, next) => {
-  if (hasSession(req)) return next();
-  res.status(401).json({ error: 'sesión requerida' });
+  const u = usuarioDePeticion(req);
+  if (!u) return res.status(401).json({ error: 'sesión requerida' });
+  req.usuario = u;
+  req.sessionToken = sessionTokenOf(req.headers.cookie);
+  next();
 });
+
+/** Quién firma cada entrada del registro: ya no es un «panel» anónimo. */
+const quien = (req) => req.usuario.user;
+const soloAdmin = (req, res, next) =>
+  (esAdmin(req.usuario) ? next() : res.status(403).json({ error: 'reservado al administrador del hub' }));
+const soloGestion = (req, res, next) =>
+  (puedeGestionar(req.usuario) ? next() : res.status(403).json({ error: 'sin permiso para gestionar el contenido' }));
 
 app.get('/api/health', (req, res) => {
-  const total = db.prepare('SELECT COUNT(*) AS n FROM screens').get().n;
-  const online = db.prepare('SELECT COUNT(*) AS n FROM screens WHERE connected = 1').get().n;
-  res.json({ ok: true, name: os.hostname(), host: HUB_IP, port: PORT, udpPort: UDP_PORT, uptime: Math.round(process.uptime()), screens: { online, total }, media: db.prepare('SELECT COUNT(*) AS n FROM media').get().n });
+  const suyas = pantallasPara(req.usuario);
+  res.json({
+    ok: true, name: os.hostname(), host: HUB_IP, port: PORT, udpPort: UDP_PORT,
+    uptime: Math.round(process.uptime()), rol: req.usuario.role,
+    screens: { online: suyas.filter((s) => s.online).length, total: suyas.length },
+    media: db.prepare('SELECT COUNT(*) AS n FROM media').get().n,
+  });
 });
 
-app.get('/api/screens', (req, res) => res.json({ screens: screenRows() }));
+app.get('/api/screens', (req, res) => res.json({ screens: pantallasPara(req.usuario) }));
 
-// Última captura de pantalla de una pantalla. Detrás de la sesión del panel.
+// Última captura de una pantalla. Sólo si esta cuenta la ve.
 app.get('/api/shot/:id', asyncH(async (req, res) => {
   const p = shotPath(req.params.id);
   if (!p) return res.status(400).json({ error: 'identificador de pantalla inválido' });
+  if (!puedeVer(req.usuario, req.params.id)) return res.status(403).json({ error: 'esa pantalla no es tuya' });
   const jpg = await fsp.readFile(p).catch(() => null);
   if (!jpg) return res.status(404).json({ error: 'esa pantalla aún no ha enviado ninguna captura' });
   res.setHeader('Cache-Control', 'no-store');
@@ -384,9 +663,15 @@ app.get('/api/shot/:id', asyncH(async (req, res) => {
 }));
 
 app.get('/api/media', (req, res) => {
-  const media = db.prepare('SELECT * FROM media ORDER BY name').all().map((m) => ({
-    name: m.name, sha256: m.sha256, bytes: m.bytes, type: mediaTypeOf(m.name), uploadedAt: m.uploaded_at,
-  }));
+  const media = db.prepare('SELECT * FROM media ORDER BY name').all().map((m) => {
+    const j = recodificaciones.get(m.name);
+    return {
+      name: m.name, sha256: m.sha256, bytes: m.bytes, type: mediaTypeOf(m.name), uploadedAt: m.uploaded_at,
+      video: fichaDe(m),
+      recodiendo: j && vivo(j) ? { estado: j.estado, progreso: j.progreso, mensaje: j.mensaje } : null,
+      recode_error: j && j.estado === 'error' ? j.mensaje : null,
+    };
+  });
   res.json({ media });
 });
 
@@ -397,37 +682,40 @@ app.get('/api/playlists', (req, res) => {
   res.json({ playlists: lists });
 });
 
-app.post('/api/playlists', (req, res) => {
+app.post('/api/playlists', soloGestion, (req, res) => {
   const name = String(req.body.name || '').trim();
   const items = (Array.isArray(req.body.items) ? req.body.items : []).map(String);
   if (!name) return res.status(400).json({ error: 'la lista necesita nombre' });
   if (!items.length) return res.status(400).json({ error: 'la lista está vacía' });
-  const missing = items.filter((n) => !db.prepare('SELECT 1 FROM media WHERE name = ?').get(n));
+  const missing = items.filter((n) => !hasMedia.get(n));
   if (missing.length) return res.status(400).json({ error: `medios desconocidos: ${missing.join(', ')}` });
-  const now = Date.now();
-  db.prepare(`INSERT INTO playlists (name, items, updated_at) VALUES (?, ?, ?)
-    ON CONFLICT(name) DO UPDATE SET items = excluded.items, updated_at = excluded.updated_at`)
-    .run(name, JSON.stringify(items), now);
-  addLog('panel', `lista «${name}» guardada (${items.length} piezas)`);
+  insPlaylist.run(name, JSON.stringify(items), Date.now());
+  addLog(quien(req), `lista «${name}» guardada (${items.length} piezas)`);
   res.json({ ok: true });
 });
 
-app.delete('/api/playlists/:id', (req, res) => {
+app.delete('/api/playlists/:id', soloGestion, (req, res) => {
   const r = db.prepare('DELETE FROM playlists WHERE id = ?').run(Number(req.params.id));
   if (!r.changes) return res.status(404).json({ error: 'la lista no existe' });
-  addLog('panel', 'lista eliminada');
+  addLog(quien(req), 'lista eliminada');
   res.json({ ok: true });
 });
 
 // ---------------------------------------------------------------- grupos de pantallas
+// Un grupo se muestra entero al admin; a los demás sólo con las pantallas que pueden usar,
+// y desaparece si ninguna de las suyas está en él.
 app.get('/api/groups', (req, res) => {
-  const groups = db.prepare('SELECT * FROM groups ORDER BY name').all().map((g) => ({
-    id: g.id, name: g.name, members: JSON.parse(g.members || '[]'), updatedAt: g.updated_at,
-  }));
+  const groups = db.prepare('SELECT * FROM groups ORDER BY name').all().map((g) => {
+    const miembros = JSON.parse(g.members || '[]');
+    return {
+      id: g.id, name: g.name, updatedAt: g.updated_at,
+      members: esAdmin(req.usuario) ? miembros : miembros.filter((id) => puedeUsar(req.usuario, id)),
+    };
+  }).filter((g) => g.members.length);
   res.json({ groups });
 });
 
-app.post('/api/groups', (req, res) => {
+app.post('/api/groups', soloAdmin, (req, res) => {
   const name = String(req.body.name || '').trim();
   const members = [...new Set((Array.isArray(req.body.members) ? req.body.members : []).map(String))];
   if (!name) return res.status(400).json({ error: 'el grupo necesita nombre' });
@@ -439,23 +727,25 @@ app.post('/api/groups', (req, res) => {
   db.prepare(`INSERT INTO groups (name, members, updated_at) VALUES (?, ?, ?)
     ON CONFLICT(name) DO UPDATE SET members = excluded.members, updated_at = excluded.updated_at`)
     .run(name, JSON.stringify(members), now);
-  addLog('panel', `grupo «${name}» con ${members.length} pantalla(s)`);
+  addLog(quien(req), `grupo «${name}» con ${members.length} pantalla(s)`);
   pushScreens();
   res.json({ ok: true });
 });
 
-app.delete('/api/groups/:id', (req, res) => {
+app.delete('/api/groups/:id', soloAdmin, (req, res) => {
   const r = db.prepare('DELETE FROM groups WHERE id = ?').run(Number(req.params.id));
   if (!r.changes) return res.status(404).json({ error: 'el grupo no existe' });
-  addLog('panel', 'grupo eliminado');
+  addLog(quien(req), 'grupo eliminado');
   pushScreens();
   res.json({ ok: true });
 });
 
 // ---------------------------------------------------------------- subida de medios
+// El archivo subido cae primero en data\uploads, no en public\media: mientras multer lo
+// escribe aún, una carpeta pública enseñaría mitades de vídeo por su URL.
 const upload = multer({
   storage: multer.diskStorage({
-    destination: MEDIA_DIR,
+    destination: TMP_DIR,
     filename: (req, file, cb) => cb(null, `upload-${Date.now()}-${crypto.randomBytes(4).toString('hex')}${path.extname(file.originalname).toLowerCase()}`),
   }),
   limits: { fileSize: 2 * 1024 * 1024 * 1024 },
@@ -467,7 +757,58 @@ function safeName(original) {
   return (base || 'medio') + ext;
 }
 
-app.post('/api/media/upload', upload.single('file'), asyncH(async (req, res) => {
+const getMedia = db.prepare('SELECT * FROM media WHERE name = ?');
+const insMedia = db.prepare('INSERT INTO media (name, sha256, bytes, mime, uploaded_at) VALUES (?, ?, ?, ?, ?)');
+const hasMedia = db.prepare('SELECT 1 FROM media WHERE name = ?');
+const setVideoInfo = db.prepare('UPDATE media SET video_info = ?, veredicto = ? WHERE name = ?');
+const insPlaylist = db.prepare(`INSERT INTO playlists (name, items, updated_at) VALUES (?, ?, ?)
+  ON CONFLICT(name) DO UPDATE SET items = excluded.items, updated_at = excluded.updated_at`);
+
+/**
+ * Nombre libre: hay que mirarlo dos veces, en disco Y en la base de datos. Al borrar un
+ * medio su nombre queda libre otra vez, y si sólo se mira el disco la nueva subida hereda
+ * la URL de la vieja — con caché HTTP de por medio, las pantallas seguirían viendo lo que
+ * ya no está.
+ */
+function freeName(original, ext) {
+  const limpio = safeName(original);
+  let name = limpio;
+  let n = 1;
+  while (getMedia.get(name) || fs.existsSync(path.join(MEDIA_DIR, name))) {
+    n++;
+    name = `${path.basename(limpio, ext)}-${n}${ext}`;
+  }
+  return name;
+}
+
+/**
+ * Ficha del vídeo leída del propio contenedor: `video_info` guarda el JSON con resolución,
+ * fps y códec, y `veredicto` si un TV Android corriente lo decodifica. Se calcula al subir,
+ * así que el panel puede avisar *antes* de emitir — si no, la pantalla se queda con el
+ * último cuadro del vídeo anterior y parece un fallo de caché.
+ */
+function fichaDe(m) {
+  if (!m.video_info && !m.veredicto) return null;
+  const info = m.video_info ? JSON.parse(m.video_info) : null;
+  return { ...(info || {}), veredicto: m.veredicto || 'sin_analizar' };
+}
+
+async function analizarYGuardar(name) {
+  if (mediaTypeOf(name) !== 'video') return null;
+  const info = await analizarArchivo(path.join(MEDIA_DIR, name));
+  if (!info) {
+    setVideoInfo.run('', 'sin_analizar', name);
+    addLog('hub', `«${name}»: el contenedor no se entiende (¿MP4 truncado u otro formato?)`);
+    return null;
+  }
+  setVideoInfo.run(JSON.stringify(info), info.veredicto, name);
+  if (info.veredicto !== 'ok') addLog('hub', `«${name}» no apto para un TV corriente: ${textoAnalisis(info)}`);
+  return info;
+}
+
+// La guarda va antes de multer: si la cuenta no puede gestionar contenido, el archivo ni se
+// escribe en data\uploads.
+app.post('/api/media/upload', soloGestion, upload.single('file'), asyncH(async (req, res) => {
   if (!req.file) return res.status(400).json({ error: 'falta el archivo (campo «file»)' });
   const tmp = req.file.path;
   try {
@@ -476,49 +817,205 @@ app.post('/api/media/upload', upload.single('file'), asyncH(async (req, res) => 
       await fsp.unlink(tmp).catch(() => {});
       return res.status(400).json({ error: `formato no admitido: ${ext || 'sin extensión'}` });
     }
-    const sha256 = await new Promise((resolve, reject) => {
-      const h = crypto.createHash('sha256');
-      fs.createReadStream(tmp).on('data', (c) => h.update(c)).on('end', () => resolve(h.digest('hex'))).on('error', reject);
-    });
-    let name = safeName(req.file.originalname);
-    let n = 1;
-    while (fs.existsSync(path.join(MEDIA_DIR, name))) {
-      n++;
-      name = `${path.basename(name, ext)}-${n}${ext}`;
-    }
-    await fsp.rename(tmp, path.join(MEDIA_DIR, name));
+    const sha256 = await sha256De(tmp);
+    // Reservar el nombre en la tabla antes de mover el archivo: dos subidas simultáneas
+    // nunca pueden quedarse con el mismo nombre, y si el rename falla se deshace la fila.
+    const name = freeName(req.file.originalname, ext);
     const mime = MIME_BY_EXT[ext] || 'application/octet-stream';
-    db.prepare('INSERT INTO media (name, sha256, bytes, mime, uploaded_at) VALUES (?, ?, ?, ?, ?)')
-      .run(name, sha256, req.file.size, mime, Date.now());
-    addLog('panel', `subido «${name}» (${(req.file.size / 1048576).toFixed(1)} MB, ${sha256.slice(0, 12)}…)`);
+    insMedia.run(name, sha256, req.file.size, mime, Date.now());
+    try {
+      await fsp.rename(tmp, path.join(MEDIA_DIR, name));
+    } catch (e) {
+      db.prepare('DELETE FROM media WHERE name = ?').run(name);
+      throw e;
+    }
+    addLog(quien(req), `subido «${name}» (${(req.file.size / 1048576).toFixed(1)} MB, ${sha256.slice(0, 12)}…)`);
+    const video = await analizarYGuardar(name);
     broadcastToPanels({ type: 'media' });
-    res.json({ ok: true, name, sha256, bytes: req.file.size, url: mediaUrl(name) });
+    pushMediaIndex();
+    res.json({
+      ok: true, name, sha256, bytes: req.file.size,
+      url: mediaUrl({ name, sha256 }), path: mediaPath({ name, sha256 }),
+      video, aviso: video && video.veredicto !== 'ok' ? textoAnalisis(video) : null,
+    });
   } catch (e) {
     await fsp.unlink(tmp).catch(() => {});
     throw e;
   }
 }));
 
-app.delete('/api/media/:name', asyncH(async (req, res) => {
-  const name = path.basename(String(req.params.name));
-  const row = db.prepare('SELECT * FROM media WHERE name = ?').get(name);
-  if (!row) return res.status(404).json({ error: 'el medio no existe' });
+const updPlaylistItems = db.prepare('UPDATE playlists SET items = ?, updated_at = ? WHERE id = ?');
+
+/**
+ * Borra un medio de la base de datos, del disco y de todas las listas que lo apuntaban. Una
+ * lista que sigue apuntando a un medio ido reventaba la emisión entera con «medios
+ * desconocidos», y las que se quedan vacías no sirven para nada: fuera también.
+ */
+function borrarMedio(name) {
   db.prepare('DELETE FROM media WHERE name = ?').run(name);
+  let fueraDe = 0;
+  for (const p of db.prepare('SELECT id, items FROM playlists').all()) {
+    const items = JSON.parse(p.items || '[]');
+    if (!items.includes(name)) continue;
+    fueraDe++;
+    const keep = items.filter((n) => n !== name);
+    if (keep.length) updPlaylistItems.run(JSON.stringify(keep), Date.now(), p.id);
+    else db.prepare('DELETE FROM playlists WHERE id = ?').run(p.id);
+  }
+  return fueraDe;
+}
+
+app.delete('/api/media/:name', soloGestion, asyncH(async (req, res) => {
+  const name = path.basename(String(req.params.name));
+  const row = getMedia.get(name);
+  if (!row) return res.status(404).json({ error: 'el medio no existe' });
+  const fueraDe = borrarMedio(name);
   await fsp.unlink(path.join(MEDIA_DIR, name)).catch(() => {});
-  addLog('panel', `eliminado «${name}»`);
+  addLog(quien(req), `eliminado «${name}»${fueraDe ? ` (quitado de ${fueraDe} lista(s))` : ''}`);
   broadcastToPanels({ type: 'media' });
-  res.json({ ok: true });
+  res.json({ ok: true, quitadoDeListas: fueraDe });
 }));
 
-// ---------------------------------------------------------------- emisión y comandos
-function playlistOf(names) {
-  const list = names.map((n) => {
-    const m = db.prepare('SELECT * FROM media WHERE name = ?').get(String(n));
-    if (!m) return null;
-    return { name: m.name, url: mediaUrl(m.name), hash: m.sha256, type: mediaTypeOf(m.name) };
+// ---------------------------------------------------------------- recodificar vídeos
+/**
+ * Trabajos de recodificación en memoria (se pierden al reiniciar el hub, igual que las
+ * sesiones). El panel los consulta para pintar la barra; un mismo vídeo no puede estar
+ * procesándose dos veces.
+ */
+const recodificaciones = new Map();
+const VIVO = new Set(['preparando', 'descargando ffmpeg', 'recodificando', 'ajustando']);
+const vivo = (j) => VIVO.has(j.estado);
+
+app.get('/api/recodificaciones', (req, res) => {
+  res.json({ trabajos: [...recodificaciones.values()].sort((a, b) => b.creado - a.creado) });
+});
+
+app.post('/api/media/:name/recodificar', soloGestion, asyncH(async (req, res) => {
+  const name = path.basename(String(req.params.name));
+  const row = getMedia.get(name);
+  if (!row) return res.status(404).json({ error: 'el medio no existe' });
+  if (mediaTypeOf(name) !== 'video') return res.status(400).json({ error: 'sólo se recodifican vídeos' });
+  const anterior = recodificaciones.get(name);
+  if (anterior && vivo(anterior)) return res.status(409).json({ error: 'esa pieza ya se está recodificando' });
+
+  const ficha = fichaDe(row) || {};
+  const obj = objetivoDe(ficha);
+  const alto = Math.min(Number(req.body?.alto) || obj.alto, 2160);
+  const fps = Math.min(Number(req.body?.fps) || obj.fps, 60);
+  const trabajo = {
+    origen: name, destino: null, estado: 'preparando', progreso: 0,
+    mensaje: `objetivo ${alto}p${fps ? `@${fps}` : ''}`, alto, fps, creado: Date.now(),
+  };
+  recodificaciones.set(name, trabajo);
+  res.json({ ok: true, trabajo });
+  recodificarMedio(name, trabajo).catch((e) => {
+    trabajo.estado = 'error';
+    trabajo.mensaje = e.message;
+    addLog('hub', `recodificar «${name}» falló: ${e.message}`);
+    broadcastToPanels({ type: 'media' });
   });
-  const bad = names.filter((_, i) => !list[i]);
-  return { list: list.filter(Boolean), bad };
+}));
+
+async function recodificarMedio(name, trabajo) {
+  const src = path.join(MEDIA_DIR, name);
+  const row = getMedia.get(name);
+  if (!row || !fs.existsSync(src)) throw new Error(`«${name}» ya no está en el hub`);
+  const ext = path.extname(name);
+  const base = path.basename(name, ext);
+
+  trabajo.estado = 'preparando';
+  trabajo.mensaje = 'buscando ffmpeg';
+  const ff = await obtenerFfmpeg(BIN_DIR, (p, leido, total) => {
+    trabajo.estado = 'descargando ffmpeg';
+    trabajo.progreso = p;
+    trabajo.mensaje = total
+      ? `descargando ffmpeg ${(leido / 1048576).toFixed(0)}/${(total / 1048576).toFixed(0)} MB`
+      : 'descargando ffmpeg';
+  });
+  if (ff.origen === 'descargado') addLog('hub', `ffmpeg descargado en ${BIN_DIR} (${ff.version})`);
+
+  const tmp = path.join(TMP_DIR, `recode-${crypto.randomBytes(8).toString('hex')}${ext}`);
+  const fichaVieja = fichaDe(row) || {};
+  trabajo.estado = 'recodificando';
+  trabajo.progreso = 0;
+  trabajo.mensaje = `recodificando a ${trabajo.alto}p${trabajo.fps ? `@${trabajo.fps}` : ''}`;
+  try {
+    const bytes = await recodificar({
+      ffmpeg: ff.ruta, src, dst: tmp,
+      alto: trabajo.alto, fps: trabajo.fps, duracion: fichaVieja.duracion,
+      alProgreso: (p) => { trabajo.estado = 'recodificando'; trabajo.progreso = p; },
+    });
+
+    trabajo.estado = 'ajustando';
+    const sha256 = await sha256De(tmp);
+    // La extensión va dentro del nombre: sin ella la pieza se registraría como 'other', el
+    // analizador la ignoraría y el TV no sabría que es vídeo.
+    const destino = freeName(`${base}-${trabajo.alto}p${ext}`, ext);
+    const mime = MIME_BY_EXT[path.extname(destino).toLowerCase()] || 'video/mp4';
+    // Misma reserva que en la subida: la fila va antes del rename y si el rename falla se
+    // deshace, para que dos piezas no puedan heredar nunca la misma URL cachée.
+    insMedia.run(destino, sha256, bytes, mime, Date.now());
+    try {
+      await fsp.rename(tmp, path.join(MEDIA_DIR, destino));
+    } catch (e) {
+      db.prepare('DELETE FROM media WHERE name = ?').run(destino);
+      throw e;
+    }
+    const nueva = await analizarYGuardar(destino);
+    if (nueva && nueva.veredicto !== 'ok') {
+      addLog('hub', `«${destino}» sigue sin ser apta tras recodificar: ${textoAnalisis(nueva)}`);
+    }
+
+    // Las listas que emitían la pieza vieja pasan a emitir la nueva, en la misma posición.
+    let cambiadas = 0;
+    for (const p of db.prepare('SELECT id, items FROM playlists').all()) {
+      const items = JSON.parse(p.items || '[]');
+      if (!items.includes(name)) continue;
+      updPlaylistItems.run(JSON.stringify(items.map((n) => (n === name ? destino : n))), Date.now(), p.id);
+      cambiadas++;
+    }
+    borrarMedio(name);
+    await fsp.unlink(src).catch(() => {});
+
+    trabajo.estado = 'hecho';
+    trabajo.destino = destino;
+    trabajo.progreso = 1;
+    trabajo.mensaje = `${base} → ${destino} (${(bytes / 1048576).toFixed(1)} MB)`
+      + (cambiadas ? `, ${cambiadas} lista(s) actualizadas` : '');
+    addLog('hub', `recodificado «${name}» → «${destino}» (${(bytes / 1048576).toFixed(1)} MB`
+      + `${cambiadas ? `, recolocada en ${cambiadas} lista(s)` : ''})`);
+    broadcastToPanels({ type: 'media' });
+    pushMediaIndex();
+  } finally {
+    await fsp.rm(tmp, { force: true }).catch(() => {});
+  }
+}
+
+async function sha256De(file) {
+  return new Promise((resolve, reject) => {
+    const h = crypto.createHash('sha256');
+    fs.createReadStream(file).on('data', (c) => h.update(c)).on('end', () => resolve(h.digest('hex'))).on('error', reject);
+  });
+}
+
+// ---------------------------------------------------------------- emisión y comandos
+/**
+ * Resuelve nombres de lista -> piezas. null = el medio no está en la base de datos;
+ * undefined = está en la base de datos pero el fichero ya no está en disco (el hub se
+ * quedó con una fila hueca, p.e. porque alguien borró el archivo a mano).
+ */
+function playlistOf(names) {
+  const resueltas = names.map((n) => {
+    const m = getMedia.get(String(n));
+    if (!m) return null;
+    if (!fs.existsSync(path.join(MEDIA_DIR, m.name))) return undefined;
+    return { name: m.name, url: mediaUrl(m), path: mediaPath(m), hash: m.sha256, type: mediaTypeOf(m.name) };
+  });
+  return {
+    list: resueltas.filter((x) => x),
+    desconocidos: names.filter((_, i) => resueltas[i] === null),
+    sinFichero: names.filter((_, i) => resueltas[i] === undefined),
+  };
 }
 
 /** Valida el payload de una acción; devuelve { extra } o { error }. */
@@ -527,8 +1024,9 @@ function extrasFor(action, body) {
   if (action === 'PLAY_LOOP') {
     const names = (Array.isArray(body.playlist) ? body.playlist : []).map(String);
     if (!names.length) return { error: 'PLAY_LOOP necesita una lista de medios' };
-    const { list, bad } = playlistOf(names);
-    if (bad.length) return { error: `medios desconocidos: ${bad.join(', ')}` };
+    const { list, desconocidos, sinFichero } = playlistOf(names);
+    if (desconocidos.length) return { error: `medios desconocidos: ${desconocidos.join(', ')}` };
+    if (sinFichero.length) return { error: `sin fichero en el hub: ${sinFichero.join(', ')}` };
     extra.playlist = list;
   } else if (action === 'LAUNCH_APP') {
     const pkg = String(body.pkg || '').trim();
@@ -566,13 +1064,21 @@ app.post('/api/screens/broadcast', (req, res) => {
   const { extra, error } = extrasFor(action, req.body);
   if (error) return res.status(400).json({ error });
   const want = Array.isArray(req.body.targets) && req.body.targets.length ? new Set(req.body.targets.map(String)) : null;
-  const targets = [...tvs.values()].filter((t) => (!want || want.has(t.deviceId)) && t.ws.readyState === 1);
-  if (!targets.length) return res.status(200).json({ ok: false, sent: 0, error: 'ninguna pantalla conectada' });
+  // Sin permiso de emisión ni una sola de las pedidas, se para; si son algunas, se emite a
+  // las suyas y se avisa de las que se quedaron fuera.
+  const sinPermiso = want ? [...want].filter((id) => !puedeUsar(req.usuario, id)) : [];
+  if (want && sinPermiso.length === want.size) {
+    return res.status(403).json({ error: 'no tienes permiso de emisión en esas pantallas' });
+  }
+  const targets = [...tvs.values()].filter((t) => puedeUsar(req.usuario, t.deviceId)
+    && (!want || (want.has(t.deviceId) && !sinPermiso.includes(t.deviceId))) && t.ws.readyState === 1);
+  if (!targets.length) return res.status(200).json({ ok: false, sent: 0, omitidas: sinPermiso.length, error: 'ninguna pantalla conectada' });
   let sent = 0;
   for (const tv of targets) if (deliver(tv, action, extra)) sent++;
   const piezas = extra.playlist ? ` (${extra.playlist.length} piezas)` : '';
-  addLog('panel', `${action} ${piezas} a ${sent} pantalla${sent === 1 ? '' : 's'}`);
-  res.json({ ok: sent > 0, sent });
+  const fuera = sinPermiso.length ? `, ${sinPermiso.length} sin permiso` : '';
+  addLog(quien(req), `${action} ${piezas} a ${sent} pantalla${sent === 1 ? '' : 's'}${fuera}`);
+  res.json({ ok: sent > 0, sent, omitidas: sinPermiso.length });
 });
 
 app.post('/api/screens/:id/command', (req, res) => {
@@ -580,19 +1086,154 @@ app.post('/api/screens/:id/command', (req, res) => {
   if (!ACTIONS.has(action)) return res.status(400).json({ error: `acción desconocida: ${action || 'vacía'}` });
   const { extra, error } = extrasFor(action, req.body);
   if (error) return res.status(400).json({ error });
-  const tv = tvs.get(String(req.params.id));
+  const id = String(req.params.id);
+  if (!puedeUsar(req.usuario, id)) return res.status(403).json({ error: 'no tienes permiso de emisión en esa pantalla' });
+  const tv = tvs.get(id);
   if (!tv) return res.status(404).json({ error: 'pantalla no registrada' });
   if (tv.ws.readyState !== 1) return res.status(200).json({ ok: false, error: 'pantalla desconectada' });
   res.json({ ok: deliver(tv, action, extra) });
 });
 
-app.get('/api/logs', (req, res) => {
+// El registro nombra todas las instalaciones del local: es cosa del administrador.
+app.get('/api/logs', soloAdmin, (req, res) => {
   const limit = Math.max(1, Math.min(500, Number(req.query.limit) || 200));
   const logs = db.prepare('SELECT id, ts, who, text FROM logs ORDER BY id DESC LIMIT ?').all(limit).reverse();
   res.json({ logs });
 });
 
-app.use('/media', express.static(MEDIA_DIR, { etag: true, maxAge: '1h', immutable: false }));
+// ---------------------------------------------------------------- cuentas del portal
+//
+// Sólo el administrador ve la lista y sólo él reparte pantallas. La contraseña nunca sale
+// por la API: se escribe y ya está, y el hash no se devuelve ni al propio dueño.
+const qEsUltimoAdmin = db.prepare("SELECT COUNT(*) AS n FROM users WHERE role = 'admin' AND activo = 1");
+const pantallaRegistrada = db.prepare('SELECT 1 FROM screens WHERE device_id = ?');
+
+/** Bajar o apagar al último administrador activo dejaría el hub sin dueño: no se permite. */
+function esUltimoAdminActivo(nombre) {
+  const u = qFicha.get(nombre);
+  return !!u && u.role === NIVEL_ADMIN && u.activo === 1 && qEsUltimoAdmin.get().n <= 1;
+}
+
+const usuarioCelula = (u, tuyo) => ({
+  user: u.user, role: u.role, gestionar: u.gestionar === 1, activo: u.activo === 1,
+  creado: u.creado, ultimoAcceso: u.ultimo_acceso, esTu: !!tuyo,
+  pantallas: qPermisosDe.all(u.user).map((p) => ({ id: p.screen, nivel: p.nivel })),
+});
+
+app.get('/api/usuarios', soloAdmin, (req, res) => {
+  res.json({ usuarios: qLista.all().map((u) => usuarioCelula(u, u.user === req.usuario.user)) });
+});
+
+app.post('/api/usuarios', soloAdmin, (req, res) => {
+  const user = String(req.body.user || '').trim().toLowerCase();
+  const password = String(req.body.password || '');
+  if (!NOMBRES_OK.test(user)) {
+    return res.status(400).json({ error: 'el nombre admite 2 a 32 caracteres: minúsculas, números, punto, guion bajo o medio' });
+  }
+  if (password.length < 6) return res.status(400).json({ error: 'la contraseña necesita al menos 6 caracteres' });
+  if (qCuenta.get(user)) return res.status(409).json({ error: `ya existe el usuario «${user}»` });
+  const role = req.body.role === NIVEL_ADMIN ? NIVEL_ADMIN : NIVEL_USUARIO;
+  const gestionar = req.body.gestionar ? 1 : 0;
+  const salt = crypto.randomBytes(16).toString('hex');
+  insCuenta.run(user, salt, hashPassword(password, salt), role, gestionar, Date.now());
+  addLog(quien(req), `usuario «${user}» creado como ${role}${gestionar ? ' (gestiona contenido)' : ''}`);
+  res.json({ ok: true, user, role, gestionar: !!gestionar });
+});
+
+app.post('/api/usuarios/:user', soloAdmin, (req, res) => {
+  const user = String(req.params.user).toLowerCase();
+  const u = qFicha.get(user);
+  if (!u) return res.status(404).json({ error: 'el usuario no existe' });
+  const role = req.body.role === undefined ? u.role : (req.body.role === NIVEL_ADMIN ? NIVEL_ADMIN : NIVEL_USUARIO);
+  const gestionar = req.body.gestionar === undefined ? u.gestionar : (req.body.gestionar ? 1 : 0);
+  const activo = req.body.activo === undefined ? u.activo : (req.body.activo ? 1 : 0);
+  if (u.role === NIVEL_ADMIN && (role !== NIVEL_ADMIN || !activo) && esUltimoAdminActivo(user)) {
+    return res.status(400).json({ error: 'no puedes dejar el hub sin administrador' });
+  }
+  upFlags.run(role, gestionar, activo, user);
+  if (role !== u.role || !activo) cerrarSesiones(user);   // que la nueva condición se note ya
+  addLog(quien(req), `usuario «${user}»: ${role}${gestionar ? ' + contenido' : ''}${activo ? '' : ' (apagado)'}`);
+  res.json({ ok: true, user, role, gestionar: !!gestionar, activo: !!activo });
+});
+
+app.post('/api/usuarios/:user/password', soloAdmin, (req, res) => {
+  const user = String(req.params.user).toLowerCase();
+  if (!qFicha.get(user)) return res.status(404).json({ error: 'el usuario no existe' });
+  const password = String(req.body.password || '');
+  if (password.length < 6) return res.status(400).json({ error: 'la contraseña necesita al menos 6 caracteres' });
+  const salt = crypto.randomBytes(16).toString('hex');
+  upPass.run(salt, hashPassword(password, salt), user);
+  cerrarSesiones(user);
+  addLog(quien(req), `contraseña cambiada para «${user}»`);
+  res.json({ ok: true });
+});
+
+/** El nivel se cambia aquí, en caliente: si se retira, esa tarjeta deja de obedecer. */
+app.post('/api/usuarios/:user/permisos', soloAdmin, (req, res) => {
+  const user = String(req.params.user).toLowerCase();
+  if (!qCuenta.get(user)) return res.status(404).json({ error: 'el usuario no existe' });
+  const lista = Array.isArray(req.body.pantallas) ? req.body.pantallas : [];
+  const limpia = [];
+  for (const p of lista) {
+    const id = String(p && p.id || '').trim();
+    const nivel = p && p.nivel === 'ver' ? 'ver' : 'usar';
+    if (!id) continue;
+    if (!pantallaRegistrada.get(id)) return res.status(400).json({ error: `pantalla no registrada: ${id}` });
+    limpia.push([id, nivel]);
+  }
+  db.transaction(() => {
+    delPermisos.run(user);
+    for (const [id, nivel] of limpia) insPermiso.run(user, id, nivel);
+  })();
+  pushScreens();
+  addLog(quien(req), `«${user}» con ${limpia.length} pantalla(s)`);
+  res.json({ ok: true, pantallas: limpia.length });
+});
+
+app.delete('/api/usuarios/:user', soloAdmin, (req, res) => {
+  const user = String(req.params.user).toLowerCase();
+  if (!qFicha.get(user)) return res.status(404).json({ error: 'el usuario no existe' });
+  if (user === req.usuario.user) return res.status(400).json({ error: 'no puedes borrar tu propia cuenta' });
+  if (esUltimoAdminActivo(user)) return res.status(400).json({ error: 'no puedes borrar al último administrador' });
+  delPermisos.run(user);
+  delCuenta.run(user);
+  cerrarSesiones(user);
+  addLog(quien(req), `usuario «${user}» eliminado`);
+  res.json({ ok: true });
+});
+
+/** Cambiarse la propia contraseña no hace falta ser admin; pide la actual y cierra las demás sesiones. */
+app.post('/api/cuenta/password', (req, res) => {
+  const user = req.usuario.user;
+  const c = qCuenta.get(user);
+  const given = Buffer.from(hashPassword(String(req.body.actual || ''), c.salt), 'hex');
+  const expected = Buffer.from(c.hash, 'hex');
+  if (given.length !== expected.length || !crypto.timingSafeEqual(given, expected)) {
+    // 400, no 401: la sesión sigue valiendo, lo que no cuadra es el dato escrito. Con 401
+    // el portal entendería que caducó y mandaría al usuario a la pantalla de acceso.
+    return res.status(400).json({ error: 'la contraseña actual no es ésa' });
+  }
+  const nueva = String(req.body.nueva || '');
+  if (nueva.length < 6) return res.status(400).json({ error: 'la contraseña nueva necesita al menos 6 caracteres' });
+  const salt = crypto.randomBytes(16).toString('hex');
+  upPass.run(salt, hashPassword(nueva, salt), user);
+  cerrarSesiones(user, req.sessionToken);
+  addLog(user, 'cambió su contraseña');
+  res.json({ ok: true });
+});
+
+// La URL de un medio lleva su huella (?v=…), así que lo que hay detrás de cada dirección
+// no puede cambiar nunca: se puede cachea un año entero. Sin la huella en la query (URL
+// escrita a mano, agente viejo) se revalida siempre, que es lo que corta el caché de un
+// navegador cuando el nombre del archivo se volvió a usar para otro vídeo.
+app.use('/media', (req, res, next) => {
+  const name = decodeURIComponent(path.basename(String(req.url).split('?')[0]));
+  const row = getMedia.get(name);
+  const fijo = row && String(req.query.v || '') === row.sha256;
+  res.setHeader('Cache-Control', fijo ? 'public, max-age=31536000, immutable' : 'no-cache');
+  next();
+});
+app.use('/media', express.static(MEDIA_DIR, { etag: true }));
 app.use(express.static(PUBLIC_DIR, { etag: true }));
 app.use((req, res) => res.status(404).json({ error: 'ruta desconocida' }));
 
@@ -620,6 +1261,8 @@ wss.on('connection', (ws, req) => {
           tv = {
             ws, deviceId: m.deviceId, name: String(m.name || m.deviceId),
             model: String(m.model || ''), ip: cleanIp(req.socket.remoteAddress), lastSeen: Date.now(),
+            // Dirección por la que este TV nos está viendo: la interfaz local del socket.
+            hubHost: cleanIp(req.socket.localAddress),
           };
           clearTimeout(helloTimeout);
           tvs.set(tv.deviceId, tv);
@@ -632,6 +1275,7 @@ wss.on('connection', (ws, req) => {
           addLog('hub', `conectada «${tv.name}» (${tv.ip})`);
           ws.send(JSON.stringify({ type: 'registered', ok: true, heartbeatMs: HEARTBEAT_MS }));
           pushScreens();
+          pushMediaIndex();   // para que suelte lo que borramos mientras estaba desconectada
         } else {
           try { ws.close(4002, 'hello inválido'); } catch {}
         }
@@ -679,8 +1323,12 @@ wss.on('connection', (ws, req) => {
         const p = pending.get(m.id);
         if (p) {
           pending.delete(m.id);
-          const nota = typeof m.message === 'string' && m.message ? ` (${m.message})` : '';
-          addLog('hub', m.ok ? `✔ «${p.name}»: ${p.action}${nota}` : `✘ «${p.name}»: ${p.action} (${m.message || 'fallo'})`);
+          const nota = typeof m.message === 'string' && m.message ? ` (${m.message})`
+            : (!m.ok ? ' (fallo)' : '');
+          // Un PLAY_LOOP a medias no es un éxito: la pantalla muestra menos piezas de las
+          // pedidas, y eso hay que verlo con warning, no con palomita.
+          const marca = !m.ok ? '✘' : nota ? '⚠' : '✔';
+          addLog('hub', `${marca} «${p.name}»: ${p.action}${nota}`);
           // el panel también lo recibe suelto: algunos comandos (una captura que no llegó)
           // solo se pueden explicar aquí, no esperando un fichero que no va a aparecer.
           broadcastToPanels({
@@ -705,9 +1353,12 @@ wss.on('connection', (ws, req) => {
     });
     ws.on('error', () => {});
   } else {
-    if (!hasSession(req)) { try { ws.close(4003, 'sin sesión'); } catch {} return; }
-    panels.add(ws);
-    ws.send(JSON.stringify({ type: 'screens', screens: screenRows() }));
+    const u = usuarioDePeticion(req);
+    if (!u) { try { ws.close(4003, 'sin sesión'); } catch {} return; }
+    ws.kcUser = u.user;
+    ws.kcToken = sessionTokenOf(req.headers.cookie);
+    panels.set(ws, u.user);
+    ws.send(JSON.stringify(mensajePara(u, { type: 'screens', screens: screenRows() })));
     ws.on('close', () => panels.delete(ws));
     ws.on('error', () => panels.delete(ws));
   }
@@ -741,6 +1392,52 @@ udp.bind(UDP_PORT, () => {
 });
 
 // ---------------------------------------------------------------- arranque y cierre
+/**
+ * Deja media y disco coincidiendo antes de aceptar nada:
+ *  - filas cuyo fichero ya no está (alguien borró el archivo a mano, o se cayó el rename):
+ *    fuera, si no el panel ofrece emitir un vídeo que ninguna pantalla podrá descargar.
+ *  - restos de subidas interrumpidas (`upload-*`): fuera, en las dos carpetas.
+ *  - ficheros sin fila: se avisan, no se borran. Pueden ser vídeos que alguien metió ahí
+ *    a mano, y eso es contenido de David, no basura nuestra.
+ */
+function reconcileMedia() {
+  const huecas = db.prepare('SELECT name FROM media').all()
+    .map((r) => r.name).filter((n) => !fs.existsSync(path.join(MEDIA_DIR, n)));
+  for (const n of huecas) db.prepare('DELETE FROM media WHERE name = ?').run(n);
+
+  let restos = 0;
+  for (const dir of [MEDIA_DIR, TMP_DIR]) {
+    for (const f of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (f.isFile && f.name.startsWith('upload-')) { fs.rmSync(path.join(dir, f.name), { force: true }); restos++; }
+    }
+  }
+
+  const sinFila = fs.readdirSync(MEDIA_DIR, { withFileTypes: true })
+    .filter((f) => f.isFile && !getMedia.get(f.name) && !f.name.startsWith('upload-'))
+    .map((f) => f.name);
+
+  if (huecas.length || restos || sinFila.length) {
+    addLog('hub', `comprobación de medios: ${huecas.length} fila(s) sin fichero fuera, `
+      + `${restos} resto(s) de subida borrado(s)`
+      + (sinFila.length ? `, ${sinFila.length} archivo(s) sin registrar: ${sinFila.join(', ')}` : ', nada sin registrar'));
+  }
+}
+
+reconcileMedia();
+
+/**
+ * Los vídeos subidos antes de existir el analizador no tienen ficha: se calcula al arrancar,
+ * sin bloquear el arranque, para que el panel los avise sin necesidad de volver a subirlos.
+ */
+async function revisarMediosSinAnalizar() {
+  const pendientes = db.prepare("SELECT name FROM media WHERE veredicto = ''").all()
+    .map((r) => r.name).filter((n) => mediaTypeOf(n) === 'video');
+  for (const name of pendientes) {
+    try { await analizarYGuardar(name); } catch (e) { addLog('hub', `no se pudo analizar «${name}»: ${e.message}`); }
+  }
+  if (pendientes.length) broadcastToPanels({ type: 'media' });
+}
+
 server.listen(PORT, () => {
   console.log('──────────────────────────────────────────────────');
   console.log('  KioskCast Hub');
@@ -749,9 +1446,14 @@ server.listen(PORT, () => {
   console.log(`  Descubrimiento UDP: puerto ${UDP_PORT}`);
   console.log(`  Medios:  ${MEDIA_DIR}`);
   console.log(`  Secreto (handshake TV): ${HUB_SECRET}`);
-  console.log(`  Contraseña del portal: ${AUTH ? 'definida' : 'FALTA — ejecuta «node server.js --set-password»'}`);
+  const nCuentas = db.prepare('SELECT COUNT(*) AS n FROM users').get().n;
+  const nAdmin = db.prepare("SELECT COUNT(*) AS n FROM users WHERE role = 'admin' AND activo = 1").get().n;
+  console.log(nCuentas
+    ? `  Cuentas del portal: ${nCuentas} (${nAdmin} con mando)`
+    : '  Contraseña del portal: FALTA — ejecuta «node server.js --set-password»');
   console.log('──────────────────────────────────────────────────');
   addLog('hub', `hub arrancado en ${HUB_IP}:${PORT} (udp ${UDP_PORT})`);
+  revisarMediosSinAnalizar().catch((e) => addLog('hub', `repaso de medios: ${e.message}`));
 });
 
 function shutdown() {

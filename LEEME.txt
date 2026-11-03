@@ -10,6 +10,54 @@ Se cambian con las variables KIOSKCAST_PORT y KIOSKCAST_UDP_PORT si hiciera falt
 
 1) INSTALAR EL HUB — WINDOWS
 ----------------------------
+LO COMODO: KioskCast-Setup.exe (doble clic y Siguiente -> Siguiente)
+
+   No hace falta instalar Node, ni abrir una consola, ni tocar el cortafuegos:
+   el instalador lleva su propio node.exe, deja el hub como SERVICIO de Windows
+   que arranca con el PC, abre los puertos y crea las carpetas que hacen falta.
+
+   - Pide usuario y contraseña en la pantalla "Configuracion de Acceso al Portal
+     KioskCast" (usuario por defecto: servitecbaq; contraseña minima 6 caracteres).
+     Se guardan con hash scrypt en hub\data\kioskcast.db y nunca en claro;
+     auth.json queda solo como reserva. En una actualizacion esa pantalla NO
+     aparece: se conservan las credenciales que ya habia.
+   - El hub queda en C:\KioskCast\hub, el servicio se llama KioskCastHub
+     (autoarranque; si el proceso cae, NSSM lo levanta a los 5 s) y el log en
+     C:\KioskCast\hub\data\hub-servicio.log (rota a los 2 MB).
+   - Cortafuegos: reglas TCP 8421 y UDP 8422 llamadas "KioskCastHub TCP" y
+     "KioskCastHub UDP" (perfiles privado y dominio).
+   - Lo que el instalador NO toca nunca, ni al instalar ni al desinstalar:
+     hub\data\  y  hub\public\media\  (cuentas, base de datos, secreto de las APK,
+     los vídeos e imágenes subidos desde el panel).
+   - Modo sin pantalla (despliegue por GPO/SCCM): con /VERYSILENT la pantalla de
+     acceso no existe, asi que el portal queda SIN CUENTAS y nadie puede entrar;
+     se avisa en el log. Para ponerlas despues, en la carpeta del hub:
+     node server.js --set-password
+
+   Como se fabrica el .exe (solo si vas a cambiar el hub):
+
+       powershell -NoProfile -ExecutionPolicy Bypass -File installer\build-installer.ps1
+
+   Monta el stage FUERA de Google Drive (%LOCALAPPDATA%\kioskcast-build\dist-installer;
+   Drive sincroniza D:\02-Clouds y bloquea los .node y .exe mientras se escriben), baja
+   un Node LTS portable, instala las dependencias CON ESE Node (better-sqlite3 trae un
+   binario para cada ABI: si lo descarga el Node de tu PC, el node.exe del instalador no
+   lo carga y el servicio muere con ERR_DLOPEN_FAILED), baja nssm.exe y llama a ISCC.
+   Hace falta internet la primera vez y tener Inno Setup 6
+   (winget install --id JRSoftware.InnoSetup). El resultado:
+   %LOCALAPPDATA%\kioskcast-build\dist-installer\output\KioskCast-Setup.exe
+
+   Para PROBARLO en un PC que ya tiene el hub arriba, sin tocarlo (otro servicio, otros
+   puertos, otra carpeta y otro AppId, que es lo que usa Inno para saber "esto ya está
+   instalado" y no escribir encima del hub de verdad):
+
+       ... -File installer\build-installer.ps1 -ServiceName KioskCastHubTest -HttpPort 8441 -UdpPort 8442 `
+           -DefaultRoot "{sd}\KioskCastTest\hub"
+
+   Da KioskCast-Setup-pruebas.exe y lo instala en C:\KioskCastTest\hub.
+
+LA VIA MANUAL (Linux, o si prefieres montarlo tu paso a paso):
+
 1. Instala Node.js LTS (20 o 22) desde nodejs.org.
 2. Copia la carpeta "hub" a donde quieras que viva el servidor
    (p. ej. C:\KioskCast\hub).
@@ -29,27 +77,56 @@ Se cambian con las variables KIOSKCAST_PORT y KIOSKCAST_UDP_PORT si hiciera falt
 
        node server.js --set-password
 
-   Te pide la contraseña dos veces (no se ve al escribirla) y la guarda como hash
-   en hub\data\auth.json (nunca en claro, no se versiona). Usuario por defecto:
+   Te pide la contraseña dos veces (no se ve al escribirla). Usuario por defecto:
    servitecbaq; para otro:  node server.js --set-password TU_USUARIO
-   Luego entra al portal con ese usuario y contraseña. 5 intentos fallidos
-   bloquean la IP 5 minutos. Las TVs no necesitan esta contraseña: entran con el
-   secreto de su handshake. Para cambiar la contraseña, vuelve a ejecutar el
-   comando.
+   El hash va a la tabla "users" de hub\data\kioskcast.db (nunca en claro, no se
+   versiona) y auth.json queda solo como reserva: si la base esta vacia, la primera
+   cuenta del hub entra como ADMINISTRADORA. 5 intentos fallidos bloquean la IP
+   5 minutos. Las TVs no necesitan esta contraseña: entran con el secreto de su
+   handshake. Para cambiar la contraseña, vuelve a ejecutar el comando.
+   A partir de aqui ya no hace falta la consola: dentro del portal, el admin crea
+   las demas cuentas y les asigna pantallas (apartado 5).
+   Sin consola interactiva (para scripts e instaladores), la misma operacion:
+
+       node server.js --init-auth "TU_USUARIO" "TU_CONTRASENA"
+
+   Sale con 0 si la cuenta quedo escrita y con 2 si falta un dato o la contrasena es
+   corta. La contrasena tambien puede entrar por stdin ("-" en su lugar) o desde un
+   archivo ("@ruta", que el propio hub borra despues de leerlo): asi no queda escrita
+   en la linea de procesos de Windows.
 6. Cortafuegos de Windows: permite entrantes TCP 8421 y UDP 8422 (red privada).
    PowerShell como administrador:
 
        New-NetFirewallRule -DisplayName "KioskCast TCP" -Direction Inbound -Protocol TCP -LocalPort 8421 -Action Allow -Profile Private
        New-NetFirewallRule -DisplayName "KioskCast UDP" -Direction Inbound -Protocol UDP -LocalPort 8422 -Action Allow -Profile Private
 
-7. Para que arranque solo con el PC:
-   - Con NSSM (https://nssm.cc):  nssm install KioskCastHub "C:\Program Files\nodejs\node.exe" "C:\KioskCast\hub\server.js"
-     AppDirectory = C:\KioskCast\hub, y nssm start KioskCastHub.
-   - O con el Programador de tareas: tarea "Al iniciar sesión" ejecutando
-     node.exe con argumento C:\KioskCast\hub\server.js e "Iniciar en" = C:\KioskCast\hub.
+7. Para que arranque solo con el PC, como SERVICIO de Windows con NSSM
+   (https://nssm.cc). Se ejecuta en una PowerShell de administrador:
+
+       nssm install KioskCastHub "C:\Program Files\nodejs\node.exe" server.js
+       nssm set KioskCastHub AppDirectory C:\KioskCast\hub
+       nssm set KioskCastHub AppStdout C:\KioskCast\hub\servicio.log
+       nssm set KioskCastHub AppStderr C:\KioskCast\hub\servicio.log
+       nssm set KioskCastHub AppRotateFiles 1
+       nssm set KioskCastHub AppRotateBytes 1048576
+       nssm set KioskCastHub AppRestartDelay 5000
+       nssm set KioskCastHub AppExit Default Restart
+       nssm set KioskCastHub Start SERVICE_AUTO_START
+       nssm start KioskCastHub
+
+   El servicio vive en la sesión 0: no abre ninguna ventana en el escritorio y si el
+   proceso cae, NSSM lo levanta a los 5 s. Se gestiona con Restart-Service KioskCastHub,
+   Stop-Service KioskCastHub y la salida queda en hub\servicio.log.
+   OJO: con el servicio en marcha NO lances "node server.js" a mano en otra consola;
+   fallaría con EADDRINUSE porque el 8421 ya está ocupado.
+   Para darlo de baja:
+
+       nssm remove KioskCastHub confirm
 
 Actualizar el hub: para el servicio, reemplaza los archivos de la carpeta hub
-(menos data/ y public/media/) y arranca de nuevo.
+(menos data/ y public/media/) y reinicia el servicio:
+
+       Restart-Service KioskCastHub
 
 2) INSTALAR EL HUB — LINUX (Debian/Ubuntu) Y RASPBERRY PI
 ---------------------------------------------------------
@@ -100,7 +177,7 @@ Actualizar el hub: para el servicio, reemplaza los archivos de la carpeta hub
 
 3) INSTALAR LA APK EN LA TV / CAJA ANDROID
 ------------------------------------------
-La APK está en:  tv-app/dist/kioskcast-tv-2.8-debug.apk
+La APK está en:  tv-app/dist/kioskcast-tv-2.13-debug.apk
 Requisitos: Android 8.0 (API 26) o superior.
 
 POR USB (más simple, sin red ADB):
@@ -172,10 +249,59 @@ PRIMER ARRANQUE:
 4) USO DIARIO DESDE EL PANEL
 ----------------------------
 - Abre http://<IP-del-hub>:8421 en cualquier navegador de la LAN y entra con el
-  usuario y la contraseña que fijaste con --set-password (botón Salir abajo a la
-  izquierda para cerrar la sesión).
+  usuario y la contraseña que fijaste con --set-password. Abajo en la barra de la
+  izquierda está tu cuenta (nombre y qué eres) con dos iconos: la llave para
+  cambiarte la contraseña tú mismo, sin pedirle nada a nadie, y la puerta para salir.
+  El punto del avatar es el hilo con el hub: verde en vivo, rojo si se cortó.
+
+5) CUENTAS Y QUIEN MANDA EN CADA PANTALLA
+-----------------------------------------
+Solo el administrador ve la pestaña "Usuarios". Ahí vive todo el control de acceso, y
+es a tres niveles distintos, porque en un negocio real quien pone el vídeo no es quien
+lo emite ni quien lo mira:
+
+- "Qué puede": Administrador (todo, y puede crear usuarios) o Usuario. Y aparte, el
+  interruptor "Gestionar contenido": subir, borrar y recodificar piezas y tocar las
+  listas. Se le puede dar a un usuario normal sin hacerlo administrador, o negárselo
+  a otro que sí lo sea.
+- "Pantallas": el botón de cada fila abre las concesiones, y por cada TV se elige
+  nada / Ver / Emitir.
+    nada    = esa pantalla no le aparece ni por asomo.
+    Ver     = la ve en la lista con su estado, pero sin casilla ni botones (chip
+              "solo lectura"): sabe qué está puesto, no puede cambiarlo.
+    Emitir  = manda contenido y controla el aparato (candado, volumen, apps, captura).
+  Arriba están "Ninguna" y "Todas" para no hacer clic por clic, y por cada grupo un
+  botón que concede de golpe a sus miembros. Los cambios se notan al instante: retirar
+  una concesión quita la tarjeta y corta los mandos en caliente, sin reiniciar el hub.
+- "Último acceso" y el interruptor Encendido/Apagado: a quien se va de vacaciones se le
+  apaga, no se le borra, así conserva sus pantallas al volver.
+
+Notas que importan:
+- El administrador no necesita concesiones: ve y manda en todas, incluidas las pantallas
+  que se registren después.
+- La biblioteca de medios es compartida: todos la ven, pero solo quien "gestiona" sube,
+  borra o recodifica. El registro en vivo (pestaña Registro) es del administrador, porque
+  nombra todas las instalaciones.
+- Un aviso honesto: si alguien con permisos de "Emitir" emite a un grupo, solo le
+  responden las pantallas del grupo que tenga concedidas; el panel dice cuántas enviadas
+  y cuántas omitidas para que no parezca que el grupo falló.
+- No te puedes quedar sin quien mande: no se deja borrar tu propia cuenta ni apagar o
+  degradar al último administrador activo.
+- Lo que oculta el panel es comodidad, no la barrera: los permisos los comprueba el hub
+  en cada petición, así que una cuenta con las herramientas de desarrollo abiertas sigue
+  rebotando en el 403.
 - "Medios": sube .mp4 / .png / .jpg / .jpeg / .gif / .webp / .apng (máx. 2 GB). Cada
   pieza guarda su SHA-256 para que las TVs solo descarguen lo que cambió.
+- "Ficha" de cada vídeo: al subirlo el hub lee el contenedor (resolución, fps, perfil y
+  nivel del códec) y decide si un TV Android corriente lo decodifica. Lo que pasa de
+  1080p60 / 4K30 sale en rojo con el motivo, porque en la pantalla no se ve nada: el TV
+  falla al preparar el códec y se queda con el último cuadro de lo que hubiera antes.
+  El botón de recodificar (↻) de esa fila lo baja a 1080p con ffmpeg y sustituye la
+  pieza en todas las listas que la usaban, conservando el orden.
+  ffmpeg no se instala a mano: la primera vez que se pulsa, el hub lo baja a hub/bin/
+  (build estática, ~79 MB, una sola vez). Si ya hay un ffmpeg en el PATH del PC del hub,
+  usa ése sin bajar nada. En Linux/Raspberry con `apt install ffmpeg` basta.
+  Los vídeos que ya estaban subidos se analizan solos al arrancar el hub.
 - "Pantallas": estado en vivo de cada TV. Cada tarjeta tiene botones por icono:
   Emitir / Pausa / Parar, el candado Sujetar kiosco, Volumen - y +, Silencio, Ver apps,
   Captura de pantalla y Recargar agente. Selecciona varias y "Emitir en seleccionadas".
@@ -252,7 +378,7 @@ PRIMER ARRANQUE:
 - "Listas": guarda secuencias con su nombre y emítelas con un clic.
 - "Registro": actividad en vivo (conexiones, comandos, acuses), hora HH:mm:ss.
 
-5) DIAGNÓSTICO RÁPIDO
+6) DIAGNÓSTICO RÁPIDO
 ---------------------
 - La TV no encuentra el hub al pulsar "Buscar":
   · Cortafuegos del hub bloqueando UDP 8422 (ver secciones 1 y 2).
@@ -264,10 +390,15 @@ PRIMER ARRANQUE:
     solo, así que si aun así se cae, es el launcher del fabricante matando la app
     (algunos lo hacen con memoria justa: deja KioskCast como launcher).
 - Un medio no se reproduce en una TV:
+  · Mira "Medios": si la ficha del vídeo sale en rojo, ese TV no lo decodifica (el
+    decodificador se rinde por perfil/nivel o por tamaño·fps). Pulsa ↻ para bajarlo a
+    1080p; mientras la pieza esté mal, la pantalla se queda con lo último que había.
   · Mira "Registro": si dice "sin piezas descargables", la TV no pudo
     descargar del hub — revisa que la IP del hub que muestra el portal sea la
     de la LAN (no VPN), y que la TV alcance http://<IP>:8421/media/ desde su
     navegador.
+  · Si el acuse del PLAY_LOOP llega con ⚠, la APK dijo por qué no arranca (códec, archivo
+    o permisos): el motivo se lee tal cual en "Registro" y en la pantalla del TV.
 - El hub imprime errores: la consola y el "Registro" del panel muestran cada
   fallo con su causa.
 - "Ver apps" sale vacía: la TV tiene una APK anterior a la 2.1 (sin QUERY_ALL_PACKAGES

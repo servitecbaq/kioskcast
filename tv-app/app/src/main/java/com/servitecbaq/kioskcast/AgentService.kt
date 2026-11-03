@@ -104,6 +104,14 @@ class AgentService : Service(), HubWsClient.Events {
             // La pieza en curso es lo que distingue una pantalla de otra en el panel: si sólo
             // se cuenta en el heartbeat, dos kioscos con el mismo listado parecen gemelos.
             alCambiarPieza = { ws?.sendState() }
+            // El bucle se fue solo porque ninguna pieza arranca: que se vea el motivo en el
+            // kiosco en vez de un cuadro congelado del vídeo anterior.
+            alSinImagen = { motivo ->
+                if (!kioscoSujetado) hideOverlay()
+                showStatus("Este TV no puede reproducir la emisión:\n$motivo")
+                showPanel(true)
+                ws?.sendState()
+            }
             // Una pieza que no se pudo reproducir no puede quedar como «al aire» en el panel:
             // el estado sigue diciendo que está en curso aunque no haya ni un cuadro.
             alFallarPieza = { hash, motivo ->
@@ -325,22 +333,57 @@ class AgentService : Service(), HubWsClient.Events {
 
     override fun kioskHold(): Boolean = kioscoSujetado
 
+    /** `http://host:puerto` del hub al que estamos conectados: la dirección que SÍ vemos. */
+    private fun httpBase(): String =
+        connectedHost?.let { "http://$it:${prefs.hubPort}" } ?: ""
+
+    /**
+     * El hub manda las huellas que tiene ahora mismo. Todo lo que la caché guarda y ya no
+     * está ahí se tira: es un vídeo que el panel borró, y mientras ocupe su sitio puede
+     * volver a sonar. Si lo borrado es justo lo que está en pantalla, se para el bucle —
+     * seguir mostrándolo sería mentir con lo que el hub ya no tiene.
+     */
+    override fun onMediaIndex(hashes: List<String>) {
+        val enCurso = loop.currentHash
+        val set = hashes.toSet()
+        scope.launch {
+            cache.podar(set, enCurso)
+            if (enCurso != null && enCurso !in set && loop.isLooping()) {
+                loop.stop()
+                showStatus("El hub borró la pieza en curso; emisión parada.")
+                showPanel(true)
+            }
+        }
+    }
+
     override suspend fun onCommand(cmd: HubWsClient.Command): Pair<Boolean, String?> = when (cmd) {
         is HubWsClient.Command.PlayLoop -> {
-            val local = cache.ensure(cmd.playlist, connectedHost ?: "")
+            val local = cache.ensure(cmd.playlist, connectedHost ?: "", httpBase())
             if (local.isEmpty()) {
                 showStatus("No se pudo descargar ninguna pieza de la emisión.")
                 false to "sin piezas descargables"
             } else {
                 acaboDeLanzar = false
+                // La superficie tiene que estar montada antes de preparar el códec, así que el
+                // kiosco sube primero; si la pieza resulta indecodificable, se vuelve a bajar.
                 bringToFront()
-                loop.playLoop(local)
-                val mensaje = if (local.size < cmd.playlist.size) {
-                    "solo ${local.size} de ${cmd.playlist.size} piezas"
-                } else null
-                showStatus("Reproduciendo ${local.size} pieza(s) en bucle.")
-                showPanel(false)
-                true to mensaje
+                // La respuesta se espera de verdad: si el TV no puede decodificar la primera
+                // pieza, el panel tiene que verlo en el ack, no un «reproduciendo» falso.
+                val arranque = loop.iniciar(local)
+                if (arranque != null) {
+                    hideOverlay()
+                    showStatus("Este TV no puede reproducir la emisión:\n$arranque")
+                    showPanel(true)
+                    false to arranque
+                } else {
+                    bringToFront()
+                    val mensaje = if (local.size < cmd.playlist.size) {
+                        "solo ${local.size} de ${cmd.playlist.size} piezas"
+                    } else null
+                    showStatus("Reproduciendo ${local.size} pieza(s) en bucle.")
+                    showPanel(false)
+                    true to mensaje
+                }
             }
         }
         is HubWsClient.Command.Stop -> {

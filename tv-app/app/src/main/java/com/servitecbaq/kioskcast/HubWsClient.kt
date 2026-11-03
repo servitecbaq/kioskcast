@@ -42,6 +42,12 @@ class HubWsClient(
         fun volume(): JSONObject
         /** Si el hub tiene el kiosco sujetado (pantalla retenida hasta soltarlo). */
         fun kioskHold(): Boolean
+        /**
+         * Lista de huellas que hoy existen en el hub. Cambia con cada subida y cada borrado,
+         * y al conectar: es lo que permite a la pantalla tirar de su caché el vídeo que el
+         * panel ya no tiene (si no, seguiría sonando un contenido borrado).
+         */
+        fun onMediaIndex(hashes: List<String>) {}
     }
 
     sealed class Command {
@@ -167,6 +173,16 @@ class HubWsClient(
 
     private fun handle(text: String) {
         val m = try { JSONObject(text) } catch (_: Exception) { return }
+        if (m.optString("type") == "media_index") {
+            val arr = m.optJSONArray("hashes") ?: JSONArray()
+            val hashes = ArrayList<String>(arr.length())
+            for (i in 0 until arr.length()) {
+                val h = arr.optString(i)
+                if (h.isNotEmpty()) hashes.add(h)
+            }
+            events.onMediaIndex(hashes)
+            return
+        }
         if (m.optString("type") != "command") return
         val id = m.optString("id")
         val cmd = parseCommand(m) ?: return
@@ -194,8 +210,9 @@ class HubWsClient(
                 val name = it.optString("name")
                 val url = it.optString("url")
                 val hash = it.optString("hash")
-                if (name.isEmpty() || url.isEmpty() || hash.isEmpty()) continue
-                items.add(PlayItem(name, url, hash, it.optString("type", "other")))
+                if (name.isEmpty() || hash.isEmpty()) continue
+                if (url.isEmpty() && it.optString("path").isEmpty()) continue
+                items.add(PlayItem(name, url, hash, it.optString("type", "other"), it.optString("path", "")))
             }
             if (items.isEmpty()) null
             else Command.PlayLoop(items)

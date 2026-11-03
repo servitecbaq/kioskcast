@@ -1,4 +1,27 @@
 node_modules/
+
+# Datos del hub: cuentas, sesiones, secreto de las APK, subidas y capturas.
 hub/data/
+auth.json
+hub-secret.json
+settings.json
+*.db
+*.db-wal
+*.db-shm
+uploads/
+shots/
+
+# Contenido subido desde el panel y binarios que el hub se baja solo (ffmpeg).
 hub/public/media/
+hub/bin/
+
+# Salida del instalador: stage, node.exe, nssm.exe y el .exe de ~26 MB.
+dist-installer/
+installer/output/
+runtime/
+
+# Cualquier credencial en claro, donde sea que aparezca.
+.env
+.env.*
+
 *.log

@@ -30,9 +30,17 @@ class MediaCache(private val context: Context) {
         .readTimeout(120, TimeUnit.SECONDS)
         .build()
 
-    /** Devuelve las piezas en orden, omitiendo las que no se pudieron conseguir. */
-    suspend fun ensure(items: List<PlayItem>, hubHost: String): List<Local> = withContext(Dispatchers.IO) {
+    /**
+     * Devuelve las piezas en orden, omitiendo las que no se pudieron conseguir.
+     * `base` es el `http://host:puerto` del hub al que estamos conectados de verdad: si la
+     * pieza trae `path`, se baja por ahí en vez de por la URL que escribió el hub, porque
+     * esa URL sale de la IP que el hub creyó tener y puede no ser la que nosotros usamos
+     * (dos tarjetas, DHCP cambiado) — y si no cuadra, la descarga se rechaza y la pantalla
+     * se queda con la emisión anterior, aunque el panel ya la haya borrado.
+     */
+    suspend fun ensure(items: List<PlayItem>, hubHost: String, base: String): List<Local> = withContext(Dispatchers.IO) {
         dir.mkdirs()
+        limpiarPartes()
         val out = ArrayList<Local>(items.size)
         for (item in items) {
             val f = fileFor(item.hash)
@@ -40,14 +48,31 @@ class MediaCache(private val context: Context) {
                 out.add(Local(item.name, item.hash, item.type, f))
                 continue
             }
-            if (!urlAllowed(item.url, hubHost)) continue
-            if (download(item)) out.add(Local(item.name, item.hash, item.type, fileFor(item.hash)))
+            val url = if (item.path.isNotEmpty() && base.isNotEmpty()) base + item.path else item.url
+            if (!urlAllowed(url, hubHost)) continue
+            if (download(item, url)) out.add(Local(item.name, item.hash, item.type, fileFor(item.hash)))
         }
         // Solo si bajó todo lo pedido se poda lo que ya no está en la lista; si algo
         // falló, se conserva todo para no romper la lista que sigue sonando.
         if (out.size == items.size) prune(items.map { it.hash }.toSet())
         writeManifest(out)
         out
+    }
+
+    /**
+     * Tira lo que el hub ya no tiene. `conservar` salva la pieza en curso: borrar el
+     * archivo que Media3 está leyendo cortaría la reproducción a media emisión.
+     */
+    suspend fun podar(hashes: Set<String>, conservar: String? = null) = withContext(Dispatchers.IO) {
+        dir.listFiles()?.forEach { f ->
+            if (f.name == manifest.name || f.name == conservar) return@forEach
+            if (f.name.endsWith(".part") || f.name !in hashes) f.delete()
+        }
+    }
+
+    /** Los `.part` de descargas cortadas (se fue el WiFi a mitad de un vídeo) no se reusan nunca. */
+    private fun limpiarPartes() {
+        dir.listFiles()?.forEach { if (it.name.endsWith(".part")) it.delete() }
     }
 
     private fun fileFor(hash: String) = File(dir, hash)
@@ -62,10 +87,10 @@ class MediaCache(private val context: Context) {
         }
     }
 
-    private fun download(item: PlayItem): Boolean {
+    private fun download(item: PlayItem, url: String): Boolean {
         val tmp = File(dir, item.hash + ".part")
         return try {
-            val request = Request.Builder().url(item.url).build()
+            val request = Request.Builder().url(url).build()
             client.newCall(request).execute().use { resp ->
                 if (!resp.isSuccessful) return false
                 val body = resp.body ?: return false

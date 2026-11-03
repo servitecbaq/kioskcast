@@ -8,10 +8,16 @@ data class Hub(
     val secret: String
 )
 
-/** Pieza de una lista de emisión tal como la manda el hub. */
+/**
+ * Pieza de una lista de emisión tal como la manda el hub. `path` es la misma dirección
+ * pero sin host ni puerto (lleva la huella en la query); con él se baja la pieza del hub
+ * al que estamos conectados de verdad, aunque el hub haya cambiado de IP o tenga varias
+ * tarjetas. `url` queda para los agentes que no lo entienden.
+ */
 data class PlayItem(
     val name: String,
     val url: String,
     val hash: String,
-    val type: String
+    val type: String,
+    val path: String = ""
 )

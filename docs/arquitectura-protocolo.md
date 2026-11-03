@@ -77,7 +77,11 @@ Dos clases de conexión, distinguidas por el header **`X-Kiosk-Secret`** (los na
 no pueden enviar headers propios en un WebSocket, así que su ausencia es fiable):
 
 - **Con header correcto** → es una pantalla (TV).
-- **Sin header** → es un panel; recibe `screens`, `log` y `media` en vivo.
+- **Sin header** → es un panel; tiene que llevar la cookie de sesión o se cierra con `4003`.
+  Cada panel recibe **su** proyección (`mensajePara()`), no el estado global: el admin ve todas
+  las tarjetas con `nivel: 'usar'`, un usuario sólo las concedidas y cada una con su nivel, los
+  `ack` llegan únicamente si afectan a una pantalla suya, y el registro en vivo (`log`) es del
+  admin. La biblioteca (`media`, `media_index`) es compartida: todos la ven, no todos la tocan.
 
 ### TV → Hub
 
@@ -260,24 +264,73 @@ de prometer nada a un cliente.
 | GET | `/api/health` | estado del hub (pantallas online/total, medios) |
 | POST | `/api/login` | `{ user, password }` → cookie de sesión `kc_session` (HttpOnly, SameSite=Strict, 12 h) |
 | POST | `/api/logout` | invalida la sesión y borra la cookie |
-| GET | `/api/me` | `{ ok, user }` si hay sesión, 401 si no (lo usa el panel para saber si mostrar el acceso) |
-| GET | `/api/screens` | `{ screens: [ { id, name, model, ip, online, lastSeen, foregroundApp, apps, currentHash, volume, shotAt, groups } ] }` (`volume` es `{level,max,muted}` o `null`; `shotAt` es el epoch de la última captura, `0` si nunca hubo) |
+| GET | `/api/me` | `{ ok, user, role, gestionar }` si hay sesión, 401 si no — el panel lee `role` y `gestionar` para pintar o esconder cada mando |
+| GET | `/api/screens` | `{ screens: [ { id, name, model, ip, online, lastSeen, foregroundApp, apps, currentHash, volume, shotAt, groups, nivel } ] }` (`volume` es `{level,max,muted}` o `null`; `shotAt` es el epoch de la última captura, `0` si nunca hubo; `nivel` es `ver` o `usar` según la cuenta que pide — el admin recibe `usar` en todas) |
 | GET | `/api/shot/:id` | última captura de esa pantalla como `image/jpeg` (`no-store`, `nosniff`); 404 con mensaje en español si aún no hay archivo |
-| GET | `/api/media` | `{ media: [ { name, sha256, bytes, type, uploadedAt } ] }` |
-| POST | `/api/media/upload` | multipart campo `file` (.mp4/.png/.jpg/.jpeg/.gif/.webp/.apng, máx 2 GB); calcula SHA-256, renombra seguro y responde `{ ok, name, sha256, bytes, url }` |
-| DELETE | `/api/media/:name` | elimina medio (archivo + fila) |
+| GET | `/api/media` | `{ media: [ { name, sha256, bytes, type, uploadedAt, video, recodiendo, recode_error } ] }` — `video` es la ficha del analizador (`{ancho, alto, fps, duracion, codec, perfil, nivel, etiqueta, veredicto, motivo}`) o `null` en imágenes |
+| POST | `/api/media/upload` | multipart campo `file` (.mp4/.png/.jpg/.jpeg/.gif/.webp/.apng, máx 2 GB); calcula SHA-256, renombra seguro, analiza el vídeo y responde `{ ok, name, sha256, bytes, url, video, aviso }` (`aviso` trae el motivo cuando `veredicto !== 'ok'`) |
+| DELETE | `/api/media/:name` | elimina medio (archivo + fila) y lo quita de todas las listas que lo apuntaban (`{ ok, quitadoDeListas }`) |
+| POST | `/api/media/:name/recodificar` | lanza ffmpeg sobre la pieza: la baja a `1080p@fps-del-original` (topado en 60), le da nombre nuevo, la mete en la base de datos con su ficha, recoloca las listas que usaban la vieja y borra la vieja. Responde enseguida `{ ok, trabajo }`; el avance se lee en `GET /api/recodificaciones` y en el campo `recodiendo` de `/api/media`. Opcional en el cuerpo: `{ alto, fps }` |
+| GET | `/api/recodificaciones` | `{ trabajos: [ { origen, destino, estado, progreso, mensaje, alto, fps, creado } ] }` — estado `preparando`/`descargando ffmpeg`/`recodificando`/`ajustando`/`hecho`/`error`; se pierden al reiniciar el hub |
 | POST | `/api/screens/broadcast` | `{ action?, playlist?: [nombres], targets?: [ids], pkg?, op?, value?, steps? }` → `PLAY_LOOP` (u otra `action` de la tabla) a todas o a las `targets`, solo a las que estén conectadas |
 | POST | `/api/screens/:id/command` | `{ action, playlist?, pkg?, op?, value?, steps? }` → comando a una pantalla; el payload se valida con `extrasFor()` igual que el broadcast |
 | GET | `/api/playlists` · POST · DELETE `/api/playlists/:id` | CRUD de listas guardadas |
 | GET | `/api/groups` · POST · DELETE `/api/groups/:id` | CRUD de grupos: `{ name, members: [device_id] }`, `members` sin duplicados y todas las pantallas deben estar registradas |
-| GET | `/api/logs?limit=` | últimas entradas `{ logs: [ { id, ts, who, text } ] }` (máx 2000 filas, poda automática) |
+| GET | `/api/usuarios` | `{ usuarios: [ { user, role, gestionar, activo, creado, ultimoAcceso, esTu, pantallas: [{ id, nivel }] } ] }` — **solo admin** |
+| POST | `/api/usuarios` | `{ user, password, role?, gestionar? }` crea la cuenta (`{ ok, user, role, gestionar }`); nombre 2-32 en minúsculas `[a-z0-9._-]`, contraseña ≥ 6. **Solo admin** |
+| POST | `/api/usuarios/:user` | `{ role?, gestionar?, activo? }` cambia los flags; si se baja de admin o se apaga, se cierran sus sesiones al instante. **Solo admin** |
+| POST | `/api/usuarios/:user/password` | `{ password }` le fija la contraseña a otro y le cierra todas sus sesiones. **Solo admin** |
+| POST | `/api/usuarios/:user/permisos` | `{ pantallas: [{ id, nivel }] }` reescribe la concesión entera (`nivel` = `ver` o `usar`; el que no aparece no lo ve). Valida que la pantalla esté registrada, manda `screens` frescos a los paneles y responde `{ ok, pantallas }`. **Solo admin** |
+| DELETE | `/api/usuarios/:user` | borra cuenta y permisos y cierra sesiones; no permite borrar la propia cuenta ni al último admin activo. **Solo admin** |
+| POST | `/api/cuenta/password` | `{ actual, nueva }` — cualquier cuenta, se cambia a sí misma. Pide la actual y responde **400** (no 401) si no cuadra, para que el portal no confunda un tecleo malo con una sesión caducada; cierra las demás sesiones menos la que lo pide |
+| GET | `/api/logs?limit=` | últimas entradas `{ logs: [ { id, ts, who, text } ] }` (máx 2000 filas, poda automática) — **solo admin**: nombra todas las instalaciones |
 | GET | `/media/<archivo>` | medios servidos como estáticos (ETag) |
 
 Todas las `/api/*` exigen sesión del panel salvo `login`, `logout` y `me`; `/media/*` queda
-abierto para las TVs (ellas no usan el panel). Las URLs de medios se construyen con la **IP LAN
+abierto para las TVs (ellas no usan el panel). Encima de la sesión hay tres mallas, y todas se
+comprueban en el hub — ocultar botones en el panel es cosmética, no seguridad: `soloAdmin`
+(`/api/usuarios*`, `/api/logs`), `soloGestion` (subir, borrar y recodificar medios, crear y
+tachar listas) y, por pantalla, el `usar` que exigen `/api/screens/:id/command` —incluidas las
+acciones de control y pedir una captura— y el `ver` con el que se conforma `GET /api/shot/:id`. El broadcast no es una excepción: reparte el comando sólo entre las
+`targets` que la cuenta puede mandar, y responde `{ sent, omitidas }` para que el panel diga
+cuántas se quedaron fuera. `/api/playlists` y `/api/groups` los lee cualquiera con sesión; los
+miembros de un grupo se filtran a las pantallas usables, para que nadie pueda emitir a un grupo
+y que le responda una pantalla que no es suya. Las URLs de medios se construyen con la **IP LAN
 detectada del hub** (preferencia 192.168.* > 10.* > 172.16-31.*), no con el host de la petición,
 para que la pantalla pueda validar que la URL apunta al hub que la registró. Puertos y rutas se
 pueden ajustar con `KIOSKCAST_PORT` / `KIOSKCAST_UDP_PORT`.
+
+## Validador de vídeos y recodificación
+
+El TV no avisa de que no puede con un vídeo: Media3 falla al preparar la pista y en pantalla no
+cambia nada — el cuadro de lo que hubiera antes se queda congelado, que es exactamente el aspecto
+de un fallo de caché. Por eso el hub mide el archivo **antes** de emitirlo.
+
+- **`hub/analizar-medio.js`** lee el contenedor MP4 sin dependencias: localiza `moov` (que puede
+  estar al final del archivo, tras `mdat`), recorre los `trak` con `hdlr` = `vide` y saca de ahí
+  `tkhd` (tamaño de presentación, 16.16; si sale 0 se cae a `stsd`, que trae los píxeles reales),
+  `mdhd` (timescale), `stts` (media ponderada → fps y duración) y la entrada de muestra
+  (`avcC`/`hvcC` → perfil y nivel). Sólo cabeceras: un vídeo de 55 MB no entra en memoria.
+- **El tope** se midió en el TCL C06 (Android 11, MediaTek MT9221): `avc1.4D4034`
+  (Main@L5.2) a 3840x2160@60 lo rechazan `OMX.MS.AVC.Decoder` por perfil/nivel
+  (`NO_EXCEEDS_CAPABILITIES`) y `c2.android.avc.decoder` por tamaño/tasa. Con ese margen, el
+  veredicto se decide por **píxeles·segundo**: ≤ 1920·1080·60 es `ok`, ≤ 3840·2160·30 es
+  `marginal` (4K a 30: muchos paneles de gama baja no lo llegan), por encima es `excede`.
+- **Dónde se guarda**: columnas `video_info` (JSON de la ficha) y `veredicto` en la tabla `media`.
+  Se calculan al subir y, para lo ya subido, en el repaso de arranque (`revisarMediosSinAnalizar`).
+- **`hub/recodificar.js`** pone la salida: busca `hub/bin/ffmpeg` primero, luego un ffmpeg en el
+  PATH, y si no lo baja a `hub/bin/` (build estática de `eugeneware/ffmpeg-static`, `b6.1.1`,
+  ~79 MB, un solo fichero, sin instalador; en Windows `ffmpeg.exe`). La recodificación va a un
+  fichero temporal en `data/uploads`, se le calcula SHA-256, se reserva la fila antes del
+  `rename` (igual que en una subida), se analiza el resultado, se recoloca en las listas que
+  usaban la pieza vieja —misma posición— y entonces se borra la vieja. `-vf scale=-2:min(ih,1080)`
+  sólo recorta si el original pasa del alto pedido, `-r` topa los fps a 60, y sale
+  `libx264 -preset veryfast -crf 23 -profile:v high -level 4.2 -pix_fmt yuv420p
+  -movflags +faststart` con el audio copiado.
+- **El acuse de la APK** es honesto desde la 2.13: `PLAY_LOOP` responde `ok:false` con el motivo
+  cuando el códec no arranca, el bucle para tras recorrer todas las piezas sin pintar ninguna,
+  despeja la pantalla y deja el motivo visible, en vez de reintentar en silencio sobre el cuadro
+  congelado del vídeo anterior.
 
 ## APK: kiosco, caché offline-first y bucle
 
@@ -422,18 +475,62 @@ Consecuencias que conviene tener claras:
   apuntar a una pantalla que nunca se registró. Si una pantalla desaparece del parque,
   su id viejo queda inofensivo en el JSON hasta la próxima edición del grupo.
 
+## Usuarios y permisos por pantalla
+
+El portal ya no es de una sola contraseña: hay cuentas, y el admin decide qué ve y qué manda
+cada una. Dos tablas en el mismo SQLite del hub:
+
+```
+users(user PK, salt, hash, role, gestionar, activo, creado, ultimo_acceso)
+permisos(user, screen, nivel, PRIMARY KEY(user, screen))   -- nivel: 'ver' | 'usar'
+```
+
+- **`role`** — `admin` o `usuario`. El admin no pasa por `permisos`: `nivelDe()` le devuelve
+  `usar` en todo, así que una pantalla recién registrada ya le obedece sin tocar nada.
+- **`gestionar`** — flag aparte del rol: es lo que permite subir, borrar y recodificar medios y
+  tocar las listas. Sirve para el puesto que prepara el contenido pero no debe manejar los
+  aparatos, y se puede dar junto con un rol de `usuario`.
+- **`activo`** — cuenta apagada: ni sesión nueva ni WebSocket, aunque tenga permisos. Se usa en
+  lugar de borrar cuando la persona se va de vacaciones, porque conserva sus concesiones.
+- **`nivel`** por pantalla — `ver` es seguir el estado (la tarjeta aparece, sin casilla ni
+  botones, con el sello «solo lectura»); `usar` añade emitir y el control del aparato. Sin fila
+  en `permisos`, la tarjeta ni siquiera se lista.
+
+Tres salvaguardas contra el hub ingobernable: no se puede borrar la propia cuenta, ni bajar
+de rol o apagar al último administrador activo (400 con mensaje claro), y cambiar una contraseña
+o apagar a alguien cierra sus sesiones y corta sus WebSocket de panel —salvo, en el auto-cambio
+de contraseña, la sesión que acaba de hacerlo, que es la única que se conserva por token.
+
+El panel refleja todo esto, pero la autoridad está en el hub: un usuario con las DevTools
+abiertas sigue rebotando en el 403. Los huecos que se cerraron al escribirlo, para que no
+vuelvan a abrirse:
+
+- La proyección `mensajePara()` se aplica **también al admin**. Devolver `screenRows()` crudas
+  al admin le quitaba el campo `nivel`, y el panel, que pinta los mandos sólo con `nivel ===
+  'usar'`, se le habría quedado sin ningún botón.
+- Un error al escribir la contraseña actual responde **400**, no 401: el `api()` del portal
+  convierte el 401 en «te has quedado sin sesión» y manda al acceso, y ahí se pierde lo tecleado
+  con una sesión perfectamente válida.
+- Las tarjetas que llegan por WebSocket son las de **esa** cuenta; si se reenviara el listado
+  global, un usuario vería pantallas que la API le niega.
+
 ## Seguridad
 
 - Secreto de handshake de 64 hex por hub, generado al primer arranque, guardado en
   `hub/data/hub-secret.json` (excluido de git), impreso solo por consola.
 - Sin el header `X-Kiosk-Secret` correcto no se puede registrar una pantalla falsa;
   y un panel no puede enviar ese header desde un navegador.
-- **El panel tiene contraseña** (por defecto el usuario `servitecbaq`): se fija una sola vez
-  con `node server.js --set-password [usuario]` y queda como hash scrypt en
-  `hub/data/auth.json` (nunca versionado, nunca en claro). Sesión por cookie `HttpOnly
-  SameSite=Strict` de 12 h en memoria del hub; 5 intentos fallidos bloquean la IP 5 minutos.
-  El WebSocket del panel exige la misma sesión (cierre 4003 sin ella); los TVs entran por el
-  secreto y no necesitan contraseña.
+- **El portal va por cuentas** (la que crea el CLI es `servitecbaq` si no se le nombra otra): la
+  contraseña se fija con `node server.js --set-password [usuario]` —o `--init-auth` sin consola,
+  para el instalador— y queda como hash scrypt en la tabla `users` de `hub/data/kioskcast.db`;
+  `auth.json` se sigue escribiendo sólo como reserva y de ahí se migra la primera cuenta, ya como
+  admin, cuando la base todavía está vacía. Nada de esto se versiona ni sale en claro.
+  Sesión por cookie `HttpOnly SameSite=Strict` de 12 h en memoria del hub; 5 intentos fallidos
+  bloquean la IP 5 minutos. El WebSocket del panel exige la misma sesión (cierre 4003 sin ella) y
+  recibe sólo su proyección; los TVs entran por el secreto y no necesitan contraseña.
+- **Ninguna concesión se fía del navegador**: los 403 los reparte el hub, así que una cuenta con
+  las DevTools abiertas no consigue más que lo que le dieron. Ver «Usuarios y permisos por
+  pantalla».
 - La APK solo descarga medios de la IP del hub registrado y verifica SHA-256.
 
 ## Nota de compilación (Google Drive)
