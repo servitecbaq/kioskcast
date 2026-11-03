@@ -12,6 +12,7 @@ uploads/
 shots/
 
 # Contenido subido desde el panel y binarios que el hub se baja solo (ffmpeg).
+media/
 hub/public/media/
 hub/bin/
 
@@ -25,3 +26,7 @@ runtime/
 .env.*
 
 *.log
+
+# Andamio de nube aparte que vive en esta carpeta de trabajo: no es el producto
+# local y arrastra cachés de build (.next, tsbuildinfo) de cientos de archivos.
+cloud/

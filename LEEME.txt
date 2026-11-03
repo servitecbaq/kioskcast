@@ -177,7 +177,7 @@ Actualizar el hub: para el servicio, reemplaza los archivos de la carpeta hub
 
 3) INSTALAR LA APK EN LA TV / CAJA ANDROID
 ------------------------------------------
-La APK está en:  tv-app/dist/kioskcast-tv-2.13-debug.apk
+La APK está en:  tv-app/dist/kioskcast-tv-2.14-debug.apk
 Requisitos: Android 8.0 (API 26) o superior.
 
 POR USB (más simple, sin red ADB):

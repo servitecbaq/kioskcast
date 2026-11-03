@@ -131,3 +131,42 @@ códec del fabricante.
 - APK 2.14 (`versionCode` 18) en `tv-app/dist`, firmada con el `debug.keystore`
   de esta PC (certificado `9b16f4c8…`, el mismo de la 2.13): se instala encima sin
   perder el token ni el host guardados en el TV.
+
+## Comprobación de la unificación (2026-11-02, segunda PC)
+
+Se tiró del `main` unificado (`e5751d1`) y se verificó, punto por punto, que lo
+hecho en una PC no se perdió en la otra:
+
+- `LoopPlayer.kt` es superconjunto: sigue el `crearReproductor()` /
+  `reiniciarReproductor()` / `awaitVideoEnd()` con vigilante de atasco y el
+  contador `FALLOS_MAX_PIEZA`, y encima están el `iniciar()`, el
+  `awaitVideoStart()` y el `motivo()` del acuse honesto. El único nombre que
+  desapareció es `REINTENTO_EMISION_MS`: su espera la hace `REINTENTO_MS`
+  (1 200 ms) entre pieza fallida y siguiente. Nada del `REPEAT_MODE_ONE` más que
+  en el comentario que explica por qué ya no va.
+- `hub/server.js` (1 468 líneas) conserva la rama `playback` y compila
+  (`node --check`), igual que `analizar-medio.js` y `recodificar.js`.
+- Kotlin compila entero en esta PC: `./gradlew :app:compileDebugKotlin` sin
+  errores.
+- La APK del repo, `tv-app/dist/kioskcast-tv-2.14-debug.apk`, está firmada con
+  `9b16f4c8…`, el mismo certificado de la 2.13 que ya va en los TVs: se instala
+  con `install -r` y no borra token ni host. **Ojo con esto:** ese keystore vive
+  en la PC de la casa. Si la 2.14 se recompila en la otra PC sale con certificado
+  distinto y obliga a desinstalar en cada TV. La APK de la flota se compila siempre
+  en la misma máquina; el `.apk` del repo es el que se reparte.
+- `LEEME.txt` apuntaba a la APK 2.13, que no está en el repo: corregido a 2.14.
+- `.gitignore` ya no deja escapar `media/` (contenido subido al panel) ni el
+  andamio `cloud/` con sus cachés de build; un `git add -A` en esta carpeta
+  habría metido 138 archivos de basura. Las `.env` ya estaban cubiertas.
+
+### Lo que queda por hacer en terreno
+
+- El hub instalado en `C:\KioskCast` (1 462 líneas) **no tiene todavía la rama
+  `playback`**: es el de antes de la unificación. Para que el panel empiece a ver
+  los fallos de reproducción hay que copiar el `hub/` del repo sobre el instalado
+  y reiniciar el servicio, cosa que corta la emisión unos segundos.
+- El botón «abrir app» del panel sólo funciona en el Apollo si la app tiene el
+  app-op de superposición concedido (`adb shell appops set
+  com.servitecbaq.kioskcast SYSTEM_ALERT_WINDOW allow`); sin él, Android 11 aborta
+  el `startActivity` que manda el servicio porque no tiene ninguna ventana visible.
+  Es un paso por TV, y con `pm clear` se pierde.
