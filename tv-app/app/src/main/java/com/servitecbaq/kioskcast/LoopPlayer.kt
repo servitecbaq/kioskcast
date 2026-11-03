@@ -18,6 +18,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import android.view.PixelCopy
 import android.view.Surface
@@ -68,13 +69,11 @@ class LoopPlayer(context: Context) {
     private val contexto = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val prefs = Prefs(context.applicationContext)
-    private val player = ExoPlayer.Builder(context.applicationContext)
-        .setRenderersFactory(
-            DefaultRenderersFactory(context.applicationContext).setMediaCodecSelector(Decodificadores)
-        )
-        .build().apply {
-            repeatMode = Player.REPEAT_MODE_ONE
-        }
+    @Volatile private var ganancia = 1f
+    // El reproductor se tira y se vuelve a montar cuando el códec del aparato se traba: un
+    // mismo ExoPlayer no se recupera de ese atasco (medido en un MediaTek: creaba el códec,
+    // no entregaba un sólo cuadro y tampoco daba error).
+    private var player = crearReproductor()
     private var job: Job? = null
     private var paused = false
     @Volatile private var anim: AnimatedImageDrawable? = null
@@ -93,7 +92,6 @@ class LoopPlayer(context: Context) {
     private var modo = MODO_TEX
     private var piece = PIECE_NONE
     @Volatile private var clasico: MediaPlayer? = null
-    @Volatile private var ganancia = 1f
     private var lector: ImageReader? = null
     private var scratch: IntArray? = null
     private var cuadros = 0L
@@ -103,6 +101,9 @@ class LoopPlayer(context: Context) {
 
     /** Aviso cuando cambia la pieza en curso: el panel necesita verla sin esperar al heartbeat. */
     var alCambiarPieza: (() -> Unit)? = null
+
+    /** Una pieza no se pudo reproducir (hash, motivo): el hub lo registra aunque siga «en curso». */
+    var alFallarPieza: ((String, String) -> Unit)? = null
 
     private val surfaceListener = object : TextureView.SurfaceTextureListener {
         override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
@@ -145,15 +146,33 @@ class LoopPlayer(context: Context) {
         Log.i(TAG, "registro completo de video/avc: " + Decodificadores.todos("video/avc")
             .map { it.name }.ifEmpty { listOf("(ninguno)") })
         Decodificadores.probar()
-        player.addListener(object : Player.Listener {
-            override fun onVideoSizeChanged(size: VideoSize) {
-                if (size.height > 0 && size.width > 0) {
-                    frame?.setAspectRatio(size.width * 1f / size.height)
-                }
-                if (modo == MODO_CAPA) montarLector(size.width, size.height)
-            }
-        })
     }
+
+    /** Un reproductor nuevo con el mismo selector de códecs y el tamaño de vídeo enganchado. */
+    private fun crearReproductor(): ExoPlayer = ExoPlayer.Builder(contexto)
+        .setRenderersFactory(
+            DefaultRenderersFactory(contexto).setMediaCodecSelector(Decodificadores)
+        )
+        .build().apply {
+            // Sin REPEAT_MODE_ONE: con él ExoPlayer no llega nunca a STATE_ENDED y la espera
+            // de fin de pieza no volvía, así que el bucle se quedaba en el primer vídeo.
+            // La repetición de la lista la lleva playLoop, que vuelve a montar cada pieza.
+            volume = ganancia
+            addListener(object : Player.Listener {
+                override fun onVideoSizeChanged(size: VideoSize) {
+                    if (size.height > 0 && size.width > 0) {
+                        frame?.setAspectRatio(size.width * 1f / size.height)
+                        // El analizador del hub mira la tasa de píxeles y deja pasar 1440p30;
+                        // este decodificador se traba con High@L5 (medido en un Apollo 4K).
+                        if (size.width > 1920 || size.height > 1080) {
+                            Log.w(TAG, "vídeo ${size.width}x${size.height}: por encima de 1080p, " +
+                                "el decodificador de este TV puede no pintarlo")
+                        }
+                    }
+                    if (modo == MODO_CAPA) montarLector(size.width, size.height)
+                }
+            })
+        }
 
     /** La Activity del kiosco se pone delante: a partir de aquí se ve lo que suene. */
     fun attach(
@@ -415,30 +434,50 @@ class LoopPlayer(context: Context) {
         paused = false
         job = scope.launch {
             var i = 0
+            // Fallos por pieza dentro de esta emisión: tras FALLOS_MAX_PIEZA se salta, para
+            // no dejar el bucle girando sobre una pieza que este decodificador no puede.
+            val fallos = HashMap<String, Int>()
             while (isActive) {
                 val item = items[i % items.size]
+                i++
+                if ((fallos[item.hash] ?: 0) >= FALLOS_MAX_PIEZA) {
+                    if (items.all { (fallos[it.hash] ?: 0) >= FALLOS_MAX_PIEZA }) {
+                        Log.e(TAG, "emisión detenida: ninguna pieza se pudo reproducir")
+                        if (currentHash != null) {
+                            currentHash = null
+                            alCambiarPieza?.invoke()
+                        }
+                        return@launch
+                    }
+                    continue
+                }
                 if (currentHash != item.hash) {
                     currentHash = item.hash
                     alCambiarPieza?.invoke()
                 }
                 Decodificadores.soloSoftware = prefs.decodificadorSoftware
-                if (item.type == "video") {
+                val bien = if (item.type == "video") {
                     playVideo(item.file, item.hash)
                 } else {
                     showImage(item.file)
+                    true
                 }
-                i++
+                if (!bien) {
+                    fallos[item.hash] = (fallos[item.hash] ?: 0) + 1
+                    delay(REINTENTO_EMISION_MS)
+                }
             }
         }
     }
 
-    private suspend fun playVideo(file: File, hash: String) {
+    /** true si la pieza llegó al final; false si hubo que darla por perdida. */
+    private suspend fun playVideo(file: File, hash: String): Boolean {
         piece = PIECE_VIDEO
         paint()
-        when (modo) {
-            MODO_MP -> conClasico(file)
+        return when (modo) {
+            MODO_MP -> { conClasico(file); true }
             MODO_IMG -> conFotogramas(file, hash)
-            MODO_WEB -> conWeb(file)
+            MODO_WEB -> { conWeb(file); true }
             else -> conMedia3(file, hash)
         }
     }
@@ -450,13 +489,26 @@ class LoopPlayer(context: Context) {
         w.reproducirUri(Uri.fromFile(file).toString())
     }
 
-    private suspend fun conMedia3(file: File, hash: String) {
-        player.setMediaItem(MediaItem.Builder().setUri(Uri.fromFile(file)).setMediaId(hash).build())
-        player.prepare()
-        player.play()
-        awaitVideoEnd()
-        player.stop()
-        player.clearMediaItems()
+    private suspend fun conMedia3(file: File, hash: String): Boolean {
+        for (intento in 0 until INTENTOS_PIEZA) {
+            if (!coroutineContext.isActive) return false
+            if (intento > 0) delay(REINTENTO_PIEZA_MS)
+            player.setMediaItem(MediaItem.Builder().setUri(Uri.fromFile(file)).setMediaId(hash).build())
+            player.prepare()
+            player.play()
+            val fallo = awaitVideoEnd()
+            if (fallo == null) {
+                player.stop()
+                player.clearMediaItems()
+                return true
+            }
+            Log.w(TAG, "pieza $hash: $fallo (intento ${intento + 1}/$INTENTOS_PIEZA)")
+            alFallarPieza?.invoke(hash, fallo)
+            // No se llama a stop(): con el códec trabado esa espera es la que colgaba la app.
+            // Un ExoPlayer vivo no se recupera; se tira y se monta otro.
+            reiniciarReproductor(fallo)
+        }
+        return false
     }
 
     /**
@@ -465,18 +517,29 @@ class LoopPlayer(context: Context) {
      * el sonido lo pone Media3 con la pista de vídeo apagada. Es la vía de los aparatos donde
      * ningún camino de superficie recibe píxeles; se paga en fluidez, no en silencio.
      */
-    private suspend fun conFotogramas(file: File, hash: String) {
-        pistaDeVideo(conVideo = false)
-        val bomba = scope.launch { bombeo(file) }
-        player.setMediaItem(MediaItem.Builder().setUri(Uri.fromFile(file)).setMediaId(hash).build())
-        player.prepare()
-        player.play()
-        awaitVideoEnd()
-        bomba.cancel()
-        pistaDeVideo(conVideo = true)
-        player.stop()
-        player.clearMediaItems()
-        withContext(Dispatchers.Main) { imageView?.setImageDrawable(null) }
+    private suspend fun conFotogramas(file: File, hash: String): Boolean {
+        for (intento in 0 until INTENTOS_PIEZA) {
+            if (!coroutineContext.isActive) return false
+            if (intento > 0) delay(REINTENTO_PIEZA_MS)
+            pistaDeVideo(conVideo = false)
+            val bomba = scope.launch { bombeo(file) }
+            player.setMediaItem(MediaItem.Builder().setUri(Uri.fromFile(file)).setMediaId(hash).build())
+            player.prepare()
+            player.play()
+            val fallo = awaitVideoEnd()
+            bomba.cancel()
+            pistaDeVideo(conVideo = true)
+            if (fallo == null) {
+                player.stop()
+                player.clearMediaItems()
+                withContext(Dispatchers.Main) { imageView?.setImageDrawable(null) }
+                return true
+            }
+            Log.w(TAG, "pieza $hash (fotogramas): $fallo (intento ${intento + 1}/$INTENTOS_PIEZA)")
+            alFallarPieza?.invoke(hash, fallo)
+            reiniciarReproductor(fallo)
+        }
+        return false
     }
 
     /** Le quita (o le devuelve) la pista de vídeo al reproductor de Media3. */
@@ -614,22 +677,79 @@ class LoopPlayer(context: Context) {
         }
     }
 
-    private suspend fun awaitVideoEnd() = suspendCancellableCoroutine { cont ->
-        val listener = object : Player.Listener {
+    /**
+     * Espera a que el vídeo termine, falle o se quede quieto. Devuelve null si terminó bien
+     * y, si no, el motivo. El vigilante cubre el fallo mudo del decodificador del aparato:
+     * el reproductor dice READY, no da error y la posición no avanza (pantalla negra).
+     */
+    private suspend fun awaitVideoEnd(): String? = suspendCancellableCoroutine { cont ->
+        val main = Handler(Looper.getMainLooper())
+        var terminado = false
+        var ultimaPos = -1L
+        var quietoDesde = SystemClock.elapsedRealtime()
+        var listener: Player.Listener? = null
+        var vigilante: Runnable? = null
+
+        fun acabar(motivo: String?) {
+            if (terminado) return
+            terminado = true
+            vigilante?.let { main.removeCallbacks(it) }
+            listener?.let { player.removeListener(it) }
+            if (cont.isActive) cont.resume(motivo)
+        }
+
+        listener = object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
-                if (playbackState == Player.STATE_ENDED) {
-                    player.removeListener(this)
-                    if (cont.isActive) cont.resume(Unit)
-                }
+                if (playbackState == Player.STATE_ENDED) acabar(null)
             }
 
             override fun onPlayerError(error: PlaybackException) {
-                player.removeListener(this)
-                if (cont.isActive) cont.resume(Unit)
+                acabar("${error.errorCodeName}: ${error.message}")
             }
         }
-        player.addListener(listener)
-        cont.invokeOnCancellation { player.removeListener(listener) }
+        vigilante = object : Runnable {
+            override fun run() {
+                if (terminado) return
+                if (player.playbackState == Player.STATE_READY && player.playWhenReady && !paused) {
+                    val pos = player.currentPosition
+                    if (pos != ultimaPos) {
+                        ultimaPos = pos
+                        quietoDesde = SystemClock.elapsedRealtime()
+                    } else if (SystemClock.elapsedRealtime() - quietoDesde >= STALL_MS) {
+                        acabar("sin imagen: $pos ms sin avanzar")
+                        return
+                    }
+                } else {
+                    ultimaPos = -1L
+                    quietoDesde = SystemClock.elapsedRealtime()
+                }
+                main.postDelayed(this, STALL_POLL_MS)
+            }
+        }
+        player.addListener(listener!!)
+        main.postDelayed(vigilante!!, STALL_POLL_MS)
+        cont.invokeOnCancellation {
+            terminado = true
+            vigilante?.let { main.removeCallbacks(it) }
+            listener?.let { player.removeListener(it) }
+        }
+    }
+
+    /**
+     * Tira el reproductor y monta otro sobre la misma superficie. Es lo único que suelta un
+     * códec de hardware trabado sin reiniciar el aparato; la superficie es nuestra y se
+     * conserva, así que no se libera ni se vuelve a crear.
+     */
+    private fun reiniciarReproductor(motivo: String) {
+        Log.w(TAG, "reproductor reiniciado por $motivo")
+        val viejo = player
+        runCatching { viejo.setVideoSurface(null) }
+        runCatching { viejo.release() }
+        player = crearReproductor()
+        surface?.let {
+            player.setVideoSurface(it)
+            Log.i(TAG, "surface entregada al reproductor nuevo")
+        }
     }
 
     /** Espera el tiempo dado, pero la pausa congela el contador de la imagen. */
@@ -744,6 +864,16 @@ class LoopPlayer(context: Context) {
         const val FRAME_TIMEOUT_MS = 5_000L
         /** Paso del bombeo de fotogramas de la vía `img` (5 por segundo). */
         const val IMG_PASO_MS = 200L
+        /** Intentos por pieza antes de darla por perdida en esta pasada. */
+        const val INTENTOS_PIEZA = 2
+        /** Aire entre un intento y el siguiente, para que el códec suelte el anterior. */
+        const val REINTENTO_PIEZA_MS = 2_000L
+        /** Quietud de la posición que ya se cuenta como atasco (READY, playWhenReady y sin avanzar). */
+        const val STALL_MS = 25_000L
+        const val STALL_POLL_MS = 5_000L
+        /** Pasadas fallidas antes de saltarse la pieza durante el resto de la emisión. */
+        const val FALLOS_MAX_PIEZA = 2
+        const val REINTENTO_EMISION_MS = 3_000L
         const val PIECE_NONE = 0
         const val PIECE_VIDEO = 1
         const val PIECE_IMAGE = 2

@@ -87,6 +87,16 @@ class HubWsClient(
      */
     fun sendState() = send(status("state"))
 
+    /**
+     * Una pieza no se pudo reproducir. Va aparte del estado porque éste sigue diciendo que
+     * hay emisión (el bucle pasará a la siguiente): sin este aviso el fallo sólo se ve en el
+     * log del TV, y el panel da por buena una pantalla que está en negro.
+     */
+    fun sendPlayback(hash: String, motivo: String) = send(JSONObject()
+        .put("type", "playback")
+        .put("currentHash", hash)
+        .put("message", motivo))
+
     private fun status(type: String): JSONObject = JSONObject()
         .put("type", type)
         .put("foregroundApp", events.foregroundApp())

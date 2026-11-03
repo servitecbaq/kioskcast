@@ -669,6 +669,12 @@ wss.on('connection', (ws, req) => {
             pushScreens();
           }).catch((e) => addLog('hub', `no se pudo guardar la captura de «${tv.name}»: ${e.message}`));
         }
+      } else if (m.type === 'playback') {
+        // El TV avisa de una pieza que no pintó (error del reproductor o atasco sin error).
+        // El estado sigue con la emisión en marcha, así que sin esta vía el fallo no se ve.
+        const hash = typeof m.currentHash === 'string' ? m.currentHash : '';
+        const motivo = String(m.message || 'sin detalle').slice(0, 200);
+        addLog('hub', `✘ «${tv.name}»: no se reprodujo ${hash ? `${hash.slice(0, 8)}…` : 'la pieza'} (${motivo})`);
       } else if (m.type === 'ack' && m.id) {
         const p = pending.get(m.id);
         if (p) {

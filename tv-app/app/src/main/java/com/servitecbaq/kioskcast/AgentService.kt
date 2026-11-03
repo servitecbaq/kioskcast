@@ -104,6 +104,12 @@ class AgentService : Service(), HubWsClient.Events {
             // La pieza en curso es lo que distingue una pantalla de otra en el panel: si sólo
             // se cuenta en el heartbeat, dos kioscos con el mismo listado parecen gemelos.
             alCambiarPieza = { ws?.sendState() }
+            // Una pieza que no se pudo reproducir no puede quedar como «al aire» en el panel:
+            // el estado sigue diciendo que está en curso aunque no haya ni un cuadro.
+            alFallarPieza = { hash, motivo ->
+                Log.w(TAG, "pieza $hash no se reprodujo: $motivo")
+                ws?.sendPlayback(hash, motivo)
+            }
         }
         launchForeground()
         // Si el proceso murió con el kiosco sujetado, al volver lo retoma: el TV no se
