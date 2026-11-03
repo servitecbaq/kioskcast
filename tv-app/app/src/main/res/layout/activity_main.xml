@@ -88,4 +88,23 @@
             android:text="Buscar hub en la red"
             android:textAllCaps="false" />
     </LinearLayout>
+
+    <!-- Aviso de conexión. Un rectángulo discreto arriba a la derecha, no el panel de
+         reconexión: cuando hay emisión en pantalla, tapizar el kiosco sería peor que lo
+         que avisa. El panel grande sigue siendo lo que se ve si no hay nada que enseñar. -->
+    <TextView
+        android:id="@+id/warn_badge"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top|end"
+        android:layout_marginTop="20dp"
+        android:layout_marginEnd="24dp"
+        android:background="@drawable/badge_aviso"
+        android:paddingLeft="12dp"
+        android:paddingTop="5dp"
+        android:paddingRight="12dp"
+        android:paddingBottom="5dp"
+        android:textColor="#F1C40F"
+        android:textSize="13sp"
+        android:visibility="gone" />
 </FrameLayout>

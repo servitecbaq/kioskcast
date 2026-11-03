@@ -11,8 +11,8 @@ android {
         applicationId = "com.servitecbaq.kioskcast"
         minSdk = 26
         targetSdk = 34
-        versionCode = 18
-        versionName = "2.14"
+        versionCode = 19
+        versionName = "2.15"
     }
 
     buildTypes {

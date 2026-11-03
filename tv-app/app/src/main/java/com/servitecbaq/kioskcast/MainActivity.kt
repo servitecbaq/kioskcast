@@ -41,6 +41,7 @@ class MainActivity : Activity() {
     @Volatile private var visible = false
     private lateinit var status: TextView
     private lateinit var panel: View
+    private lateinit var aviso: TextView
     private val prefs by lazy { Prefs(this) }
 
     private companion object {
@@ -60,6 +61,7 @@ class MainActivity : Activity() {
 
         panel = findViewById(R.id.setup_panel)
         status = findViewById(R.id.status)
+        aviso = findViewById(R.id.warn_badge)
 
         findViewById<Button>(R.id.btn_buscar).setOnClickListener { agent?.redescubrir() }
         findViewById<Button>(R.id.btn_conectar).setOnClickListener {
@@ -179,6 +181,8 @@ class MainActivity : Activity() {
 
         override fun panel(visible: Boolean) = showPanel(visible)
 
+        override fun warn(text: String?) = showAviso(text)
+
         override fun bringToFront() = bringSelfToFront()
 
         override fun inForeground(): Boolean = visible
@@ -256,6 +260,16 @@ class MainActivity : Activity() {
 
     private fun showStatus(texto: String) {
         runOnUiThread { status.text = texto }
+    }
+
+    private fun showAviso(texto: String?) {
+        runOnUiThread {
+            if (texto == null) aviso.visibility = View.GONE
+            else {
+                aviso.text = texto
+                aviso.visibility = View.VISIBLE
+            }
+        }
     }
 
     private fun showPanel(visible: Boolean) {

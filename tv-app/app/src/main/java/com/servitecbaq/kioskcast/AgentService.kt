@@ -25,6 +25,7 @@ import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.ImageView
+import android.widget.TextView
 import androidx.media3.ui.AspectRatioFrameLayout
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -54,6 +55,8 @@ class AgentService : Service(), HubWsClient.Events {
     interface Ui {
         fun status(text: String)
         fun panel(visible: Boolean)
+        /** Aviso discreto en la esquina de la pantalla; null lo quita. */
+        fun warn(text: String?)
         fun bringToFront()
         fun inForeground(): Boolean
         /** Foto JPEG de lo que pinta el kiosco: {base64, error}. */
@@ -88,12 +91,16 @@ class AgentService : Service(), HubWsClient.Events {
         val texture: TextureView,
         val surface: SurfaceView,
         val image: ImageView,
+        val aviso: TextView,
     )
 
     // El panel de configuración se monta cuando quiere, y tiene que enseñar lo que ya pasó.
     var lastStatus: String = "Buscando hub…"
         private set
     var lastPanel = true
+        private set
+    /** Texto del aviso de esquina, o null si no hay nada que avisar discretamente. */
+    var lastWarn: String? = null
         private set
 
     override fun onCreate() {
@@ -146,6 +153,7 @@ class AgentService : Service(), HubWsClient.Events {
         hideOverlay()
         target.status(lastStatus)
         target.panel(lastPanel)
+        target.warn(lastWarn)
     }
 
     fun dropUi(target: Ui) {
@@ -316,12 +324,14 @@ class AgentService : Service(), HubWsClient.Events {
     }
 
     override fun onDisconnected(willRetry: Boolean) {
+        val motivo = if (willRetry) "Sin hub · reintentando" else "Sin hub"
         showStatus(if (willRetry) "Se perdió el hub; reintentando…" else "Se perdió el hub.")
-        showPanel(true)
+        perdidaDeHub(motivo)
     }
 
     override fun onDead() {
         showStatus("Sin contacto con el hub; buscando de nuevo…")
+        perdidaDeHub("Sin hub · buscando")
         scope.launch { arranque() }
     }
 
@@ -493,6 +503,8 @@ class AgentService : Service(), HubWsClient.Events {
         }
         root.addView(frame, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         root.addView(image, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        val aviso = crearAviso()
+        root.addView(aviso)
         val params = WindowManager.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
@@ -503,7 +515,7 @@ class AgentService : Service(), HubWsClient.Events {
         )
         return try {
             wm.addView(root, params)
-            overlay = OverlayViews(root, frame, texture, surface, image)
+            overlay = OverlayViews(root, frame, texture, surface, image, aviso)
             loop.attach(frame, texture, surface, image)
             Log.i(TAG, "emisión en ventana superpuesta")
             true
@@ -726,9 +738,54 @@ class AgentService : Service(), HubWsClient.Events {
         ui?.status(texto)
     }
 
+    /** El rectángulo discreto de la esquina: lo monta la Activity o lo lleva la superposición. */
+    private fun crearAviso(): TextView = TextView(this).apply {
+        setBackgroundResource(R.drawable.badge_aviso)
+        setTextColor(0xFFF1C40F.toInt())
+        textSize = 13f
+        val d = resources.displayMetrics.density
+        val h = (12 * d).toInt()
+        val v = (5 * d).toInt()
+        setPadding(h, v, h, v)
+        visibility = if (lastWarn == null) View.GONE else View.VISIBLE
+        lastWarn?.let { text = it }
+        layoutParams = FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply {
+            gravity = android.view.Gravity.TOP or android.view.Gravity.END
+            topMargin = (20 * resources.displayMetrics.density).toInt()
+            marginEnd = (24 * resources.displayMetrics.density).toInt()
+        }
+    }
+
+    private fun showAviso(texto: String?) {
+        lastWarn = texto
+        ui?.warn(texto)
+        overlay?.aviso?.let {
+            it.text = texto ?: ""
+            it.visibility = if (texto == null) View.GONE else View.VISIBLE
+        }
+    }
+
     private fun showPanel(visible: Boolean) {
         lastPanel = visible
         ui?.panel(visible)
+        // Las dos cosas no van a la vez: si el panel grande tapa la pantalla, sobra el aviso.
+        if (visible) showAviso(null)
+    }
+
+    /**
+     * Se perdió el hub. Si hay emisión en pantalla no se le roba al cliente la pantalla entera
+     * por algo que no puede arreglar: un aviso en la esquina y a seguir. El panel grande solo
+     * cuando no hay nada que enseñar, que es cuando sí hace falta alguien que escriba la IP.
+     */
+    private fun perdidaDeHub(motivo: String) {
+        if (loop.isLooping() || loop.currentHash != null) {
+            showAviso(motivo)
+            showPanel(false)
+        } else {
+            showPanel(true)
+        }
     }
 
     private fun launchForeground() {
