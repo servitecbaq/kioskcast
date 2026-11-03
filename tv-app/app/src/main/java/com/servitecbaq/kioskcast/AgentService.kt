@@ -82,6 +82,8 @@ class AgentService : Service(), HubWsClient.Events {
     // Kiosco sujetado por el hub: el vigilante no deja la pantalla hasta que se suelta.
     private var kioscoSujetado = false
     private var vigilante: Job? = null
+    // Cuenta atrás que se arma al perder el hub; si al vencer nadie ha vuelto, libera la pantalla.
+    private var cuentaSinHub: Job? = null
     private val wm by lazy { getSystemService(Context.WINDOW_SERVICE) as WindowManager }
 
     /** Las vistas que se montan cuando la emisión tiene que tapar lo que esté en el TV. */
@@ -317,6 +319,8 @@ class AgentService : Service(), HubWsClient.Events {
     // ---------------------------------------------------------------- eventos del canal
 
     override fun onConnected() {
+        cuentaSinHub?.cancel()
+        cuentaSinHub = null
         showStatus("Conectado a ${connectedHost ?: "hub"}. Esperando emisión.")
         // El hub volvió, pero el bucle nunca paró: el reencuentro no tiene que tapar la emisión
         // con el panel grande ni dejar el aviso de la esquina colgado.
@@ -334,6 +338,7 @@ class AgentService : Service(), HubWsClient.Events {
         val motivo = if (willRetry) "Sin hub · reintentando" else "Sin hub"
         showStatus(if (willRetry) "Se perdió el hub; reintentando…" else "Se perdió el hub.")
         perdidaDeHub(motivo)
+        liberaLaPantallaSiNadieManda()
     }
 
     override fun onDead() {
@@ -795,6 +800,34 @@ class AgentService : Service(), HubWsClient.Events {
         }
     }
 
+    /**
+     * El hub no tiene por qué volver: el PC se apaga y la emisora seguiría tapando la pantalla
+     * por su cuenta, con el mando sin destinatario y el panel sin enterarse (así se quedó el
+     * TCL, 50 minutos y contando). A los SIN_HUB_LIBERA_MS sin contacto se suelta la pantalla:
+     * se apaga el bucle, cae la superposición y se quita el candado. Es la única puerta que
+     * queda cuando quien manda ya no escucha.
+     *
+     * Y si no había nada que liberar —ni emisión, ni superposición, ni candado— no se hace
+     * nada: por un corte de wifi no hay que sacar un panel encima de lo que el TV esté haciendo.
+     */
+    private fun liberaLaPantallaSiNadieManda() {
+        if (cuentaSinHub?.isActive == true) return
+        cuentaSinHub = scope.launch {
+            delay(SIN_HUB_LIBERA_MS)
+            cuentaSinHub = null
+            if (!loop.isLooping() && overlay == null && !kioscoSujetado) return@launch
+            Log.w(TAG, "sin hub desde ${(SIN_HUB_LIBERA_MS / 1000) / 60} min y la pantalla seguía nuestra: se libera")
+            loop.stop()
+            kioscoSujetado = false
+            prefs.kioscoSujetado = false
+            vigilante?.cancel()
+            vigilante = null
+            showAviso(null)
+            hideOverlay()
+            if (appAlFrente() == packageName) showPanel(true) else bringToFront()
+        }
+    }
+
     private fun launchForeground() {
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= 26) {
@@ -824,5 +857,6 @@ class AgentService : Service(), HubWsClient.Events {
         const val SNAP_MAX_W = 960
         const val SNAP_JPEG_QUALITY = 60
         const val USAGE_LOOKBACK_MS = 60_000L
+        const val SIN_HUB_LIBERA_MS = 180_000L
     }
 }

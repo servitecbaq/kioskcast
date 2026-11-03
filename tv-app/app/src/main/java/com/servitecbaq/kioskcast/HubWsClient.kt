@@ -18,8 +18,10 @@ import kotlin.coroutines.resume
 /**
  * Canal WebSocket con el hub. El handshake lleva X-Kiosk-Secret (sin él, el hub no
  * nos deja entrar como TV). Heartbeat cada 30 s con la app en primer plano y el
- * hash de la pieza actual; reconexión con espera exponencial (1 s → 60 s) y, si se
- * agota, onDead() para que la app vuelva a descubrir desde cero.
+ * hash de la pieza actual; reconexión con espera exponencial (1 s → 60 s) que no se
+ * rinde nunca, y que a partir del cuarto fallo avisa con onDead() cada ocho pasadas
+ * para que se busque un hub que cambió de IP. Los reintentos siguen aunque la
+ * búsqueda no encuentre nada.
  */
 class HubWsClient(
     private val scope: CoroutineScope,
@@ -117,10 +119,12 @@ class HubWsClient(
             heartbeatJob?.cancel()
             val backoff = minOf(60_000L, 1000L shl minOf(attempt - 1, 6))
             events.onDisconnected(attempt < 4)
-            if (attempt >= 4) {
-                events.onDead()
-                return
-            }
+            // Antes, al cuarto fallo esta rutina se salía y el canal moría para siempre. Medido
+            // en el TCL: bastó un corte de quince segundos para que el kiosco se quedara
+            // emitiendo bajo la superposición, ciego de vuelta al panel y sin que el mando
+            // mandara nada, durante horas. Los reintentos ya no terminan; cada ocho pasadas
+            // se avisa con onDead() para que se busque un hub que cambió de IP.
+            if (attempt >= 4 && (attempt - 4) % 8 == 0) events.onDead()
             delay(backoff)
         }
     }
