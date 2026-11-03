@@ -170,3 +170,23 @@ hecho en una PC no se perdió en la otra:
   com.servitecbaq.kioskcast SYSTEM_ALERT_WINDOW allow`); sin él, Android 11 aborta
   el `startActivity` que manda el servicio porque no tiene ninguna ventana visible.
   Es un paso por TV, y con `pm clear` se pierde.
+
+## Prueba en terreno del aviso discreto (2026-11-02, 23:03)
+
+Se paró el servicio `KioskCastHub` con las dos TV emitiendo y se volvió a levantar:
+
+- Corte 23:03:38 → el hub relanzado 23:04:25; los dos TVs reconectaron solos
+  (`.40` a las 23:04:24, `.44` a las 23:04:27).
+- Durante los ~47 s sin hub, ambas pantallas siguieron con la emisión y
+  únicamente mostró el rectángulo ámbar arriba a la derecha: «Sin hub ·
+  reintentando» en el Apollo y «Sin hub · buscando» en el Sgamer. El panel
+  grande de reconexión no apareció, que es lo que se pedía.
+- Al reconectar, el aviso desapareció **pero volvió el panel grande** tapando la
+  emisión. No era del badge: `onConnected()` siempre hacía `showPanel(true)`,
+  comportamiento anterior a esta versión. Corregido en 2.16: si el bucle sigue
+  vivo, el reencuentro limpia el aviso y deja el panel escondido.
+
+Firmas: la 2.15 y la 2.16 se compilaron en esta PC, así que entran con
+`install -r` sobre los dos TVs (mismo certificado `ee1334cf…`). La APK del repo
+sigue siendo la 2.14 firmada con el keystore de la casa; mientras no se unifique
+el keystore, las APKs de una máquina no actualizan a las de la otra.

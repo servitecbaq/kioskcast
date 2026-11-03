@@ -318,7 +318,14 @@ class AgentService : Service(), HubWsClient.Events {
 
     override fun onConnected() {
         showStatus("Conectado a ${connectedHost ?: "hub"}. Esperando emisión.")
-        showPanel(true)
+        // El hub volvió, pero el bucle nunca paró: el reencuentro no tiene que tapar la emisión
+        // con el panel grande ni dejar el aviso de la esquina colgado.
+        if (loop.isLooping() || loop.currentHash != null) {
+            showAviso(null)
+            showPanel(false)
+        } else {
+            showPanel(true)
+        }
         // volumen y app en primer plano: mejor enseñarlos ya que esperar al heartbeat
         ws?.sendState()
     }
