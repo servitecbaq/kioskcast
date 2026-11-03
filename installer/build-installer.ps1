@@ -238,6 +238,34 @@ if ($LASTEXITCODE -ne 0) { throw "ISCC salió con $LASTEXITCODE" }
 $nombreExe = if ($ServiceName -ne 'KioskCastHub') { 'KioskCast-Setup-pruebas.exe' } else { 'KioskCast-Setup.exe' }
 $exe = Join-Path $OutPut $nombreExe
 if (-not (Test-Path $exe)) { throw "ISCC terminó pero no dejó $exe" }
-$hash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.Substring(0, 16)
+$hash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
 Write-Host "`nInstalador listo:" -ForegroundColor Green
-Write-Host ("  {0}  ({1:N1} MB, sha256 {2}…)" -f $exe, ((Get-Item $exe).Length / 1MB), $hash)
+Write-Host ("  {0}  ({1:N1} MB, sha256 {2}…)" -f $exe, ((Get-Item $exe).Length / 1MB), $hash.Substring(0, 16))
+
+# ------------------------------------------------------------------ manifiesto del build
+# Sin esto, dos .exe con el mismo nombre en la misma carpeta son indiferenciables y no hay forma
+# de saber cuál lleva el hub de qué commit. Se escribe al lado del ejecutable, no dentro: así lo
+# lee el que instala sin desempaquetar nada.
+# (Get-Content -Raw).Contains y no Select-String: con -SimpleMatch el patrón es literal y un
+#  «m\.type» escapado no casa nunca — daría «SIN playback» sobre un server.js perfecto.)
+function Test-StageModern($ruta) {
+    (Test-Path -LiteralPath $ruta) -and
+        ((Get-Content -LiteralPath $ruta -Raw).Contains("m.type === 'playback'"))
+}
+$commit = ''
+try { $commit = (& git -C $RepoDir rev-parse --short HEAD 2>$null) } catch { }
+$manifesto = @(
+    "KioskCast — instalador del hub",
+    "  generado  : $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')",
+    "  archivo    : $nombreExe",
+    "  sha256     : $hash",
+    "  tamaño     : $((Get-Item $exe).Length) bytes",
+    "  versión    : $($hubJson.version)   (la que declara installer.iss; viene de hub\package.json)",
+    "  commit     : $(if ($commit) { $commit } else { 'desconocido (esto no es un working copy de git)' })",
+    "  servicio   : $ServiceName  http $HttpPort / udp $UdpPort",
+    "  hub\server.js del stage: $(if (Test-StageModern (Join-Path $StageDir 'server.js')) { 'con el aviso de playback (build unificado, 2026-11-02 en adelante)' } else { 'SIN el aviso de playback: stage anterior a la unificación, no lo instales' })",
+    "  node       : $elegida (ABI $abi)"
+) -join "`r`n"
+$rutaManifesto = [IO.Path]::ChangeExtension($exe, '.txt')
+Set-Content -LiteralPath $rutaManifesto -Value $manifesto -Encoding UTF8
+Write-Host "  manifiesto: $rutaManifesto"

@@ -1,6 +1,6 @@
 {
   "name": "kioskcast-hub",
-  "version": "1.0.0",
+  "version": "2.14.0",
   "description": "KioskCast hub: servidor local de cartelería digital (portal, API, WebSockets y descubrimiento UDP).",
   "type": "module",
   "main": "server.js",

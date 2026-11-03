@@ -47,6 +47,14 @@ LO COMODO: KioskCast-Setup.exe (doble clic y Siguiente -> Siguiente)
    (winget install --id JRSoftware.InnoSetup). El resultado:
    %LOCALAPPDATA%\kioskcast-build\dist-installer\output\KioskCast-Setup.exe
 
+   Cada .exe sale con su manifiesto al lado (KioskCast-Setup.txt): versión del hub, commit de
+   git empaquetado, sha256, tamaño, nombre del servicio y puertos, el Node incluido, y si el
+   server.js del stage lleva ya el aviso de playback. Sirve para responder "¿qué hub trae este
+   instalador?" sin desempaquetar nada: los .exe no llevan versión por ningún lado.
+   La versión que declara el instalador sale de hub\package.json (ahora 2.14.0), así que al
+   cambiar el hub se sube ahí la versión ANTES de compilar; si no, dos instaladores distintos
+   dirán lo mismo y sólo el sha256 los distinguirá.
+
    Para PROBARLO en un PC que ya tiene el hub arriba, sin tocarlo (otro servicio, otros
    puertos, otra carpeta y otro AppId, que es lo que usa Inno para saber "esto ya está
    instalado" y no escribir encima del hub de verdad):
@@ -177,12 +185,32 @@ Actualizar el hub: para el servicio, reemplaza los archivos de la carpeta hub
 
 3) INSTALAR LA APK EN LA TV / CAJA ANDROID
 ------------------------------------------
-La APK está en:  tv-app/dist/kioskcast-tv-2.16-debug.apk
-Ojo con la firma: la 2.16 está compilada con el keystore de esta PC y es la que
-llevan hoy el Apollo (.44) y el Sgamer (.40). La 2.14 del mismo sitio está fir-
-mada con el keystore de la casa; una no se actualiza sobre la otra con
-`install -r` (hay que desinstalar y se pierde el token del hub).
-Requisitos: Android 8.0 (API 26) o superior.
+La APK de trabajo está en tv-app\dist\ (la última: kioskcast-tv-2.16-debug.apk,
+versionName 2.16 / versionCode 20). Requisitos: Android 8.0 (API 26) o superior.
+
+IMPORTANTE — se instala ENCIMA de la anterior, sin desinstalar, y eso exige el
+mismo certificado. Ahora mismo hay DOS keystores en juego, uno por PC:
+
+    esta PC        9b16f4c80ba547047460eac3cb74816ded11ac32a5584faa19132d107273c6cb
+    la otra PC     ee1334cfb4a922f0471be9135b564e8d3bdb5650e321284dc8504bc93b25073d
+
+La 2.16 que está en el repo la compiló la otra PC y es la que llevan hoy el Apollo
+(.44) y el Sgamer (.40); el TCL de casa (.12) viene instalado desde esta PC. Un APK
+del otro certificado NO se actualiza encima con `install -r` (INSTALL_FAILED_UPDATE_
+INCOMPATIBLE): la única forma de meterlo es desinstalar, y al desinstalar se pierden
+el secreto del hub y el nombre del kiosco que la TV guarda en su configuración, así
+que la pantalla queda desconectada y hay que volver a emparejarla. Regla: a cada TV,
+el APK firmado con el keystore con el que se instaló la primera vez — si hace falta
+recompilar la misma versión desde la otra máquina, se compila allí o se importa su
+keystore, pero no se desinstala en el TV.
+
+Para comprobar la firma antes de instalar:
+
+    apksigner verify --print-certs kioskcast-tv-2.16-debug.apk
+
+Y para saber qué versión hay montada en una TV (el hub no la guarda):
+
+    adb shell dumpsys package com.servitecbaq.kioskcast | grep version
 
 POR USB (más simple, sin red ADB):
 1. Copia el .apk a un pendrive y conéctalo a la TV.
@@ -195,7 +223,7 @@ POR ADB (Wi-Fi):
 2. Desde el PC:
 
        adb connect <IP-DE-LA-TV>:5555
-       adb install -r tv-app/dist/kioskcast-tv-2.8-debug.apk
+       adb install -r tv-app\dist\kioskcast-tv-2.14-debug.apk
        adb shell am start -n com.servitecbaq.kioskcast/.MainActivity
 
 ACCESO OPCIONAL PARA VER QUÉ APP ESTÁ AL FRENTE (una sola vez por TV):
@@ -218,6 +246,22 @@ queda con lo que estuvieran usando hasta que alguien abre KioskCast.
 La ventana superpuesta solo pinta: desde la 2.8 es `FLAG_NOT_TOUCHABLE`, así que no se come
 el ratón ni el mando (antes tapaba la pantalla entera y, con el kiosco sujetado, el puntero
 no llegaba a nada de lo de debajo).
+
+COMPILAR LA APK (para generar el .apk instalable que va arriba):
+La versión se cambia en tv-app\app\build.gradle.kts (versionName y versionCode; el
+versionCode tiene que ser siempre mayor que el de la APK instalada, o Android rechaza
+la actualización). Con el JDK 17 y el SDK de Android en el PC:
+
+       cd tv-app
+       set JAVA_HOME=C:\Tools\jdk-17
+       gradlew.bat :app:assembleDebug --offline
+
+Sale en tv-app\app\build\outputs\apk\debug\app-debug.apk; cópialo a tv-app\dist\ con el
+nombre kioskcast-tv-<version>-debug.apk y borra el anterior, que es la única APK de
+trabajo que se versiona. Firma con el debug.keystore de siempre (~\.android\debug.keystore,
+el que usa gradlew sin configurar nada más): es lo que permite instalar encima sin
+desinstalar. Si la carpeta de build está bloqueada por Google Drive, detén el daemon
+(gradlew --stop), quita los atributos de solo lectura de tv-app\app\build y bórrala.
 
 PRIMER ARRANQUE:
 - La app busca el hub sola (broadcast UDP). Si no lo encuentra, pulsa "Buscar"
