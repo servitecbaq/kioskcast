@@ -25,9 +25,10 @@
 3. El reproductor estaba en `REPEAT_MODE_ONE`, con lo que ExoPlayer no llega nunca
    a `STATE_ENDED`: la espera de fin de pieza no volvía y el bucle se quedaba en el
    primer vídeo. La lista se repite con `playLoop()`, así que ese modo sobraba.
-4. El analizador del hub de producción (fuera de este repositorio) mira la cabecera
-   y la tasa de píxeles, no el perfil/nivel ni el resto del contenedor: 1440p30
-   pasa como `ok`.
+4. El analizador con el que se subió el vídeo mira la cabecera y la tasa de
+   píxeles, no el perfil/nivel ni el resto del contenedor: 1440p30 pasa como `ok`.
+   (Era el analizador del hub de producción, entonces fuera de este repositorio;
+   ya está dentro, ver «Cambios».)
 
 ## Cambios de este commit
 
@@ -50,6 +51,50 @@
     estado siga diciendo que hay emisión.
 - `hub/server.js`
   - Registra `✘ «pantalla»: no se reprodujo <hash> (motivo)` al recibir `playback`.
+
+## Y lo que aporta la otra mitad (la PC donde está el hub instalado)
+
+Estas dos mitades se escribieron por separado sobre `9511c40` y van fundidas en el
+mismo historial: lo de arriba es la recuperación del reproductor, y lo de abajo es
+lo que ya estaba instalado y en uso en `C:\KioskCast\hub`.
+
+- `hub/analizar-medio.js` — punto 4 de las causas, ya resuelto dentro del repo: al
+  subir un vídeo se leen resolución, fps, perfil y nivel del MP4 y el veredicto se
+  guarda con la pieza. El umbral medido en el Apollo es el que rechaza el
+  1440p30 High@L5 de `IQOR_BUK_vid.mp4` que antes pasaba como `ok`.
+- `hub/recodificar.js` — baja ffmpeg a `hub/bin` la primera vez y saca una copia
+  1080p de la pieza no apta. Es el camino por el que «Mora Omar» volvió a
+  reproducir; ahora es un botón del panel, no un comando a mano.
+- `hub/public/index.html` — el aviso «este TV no lo decodifica» con el botón de
+  recodificar, además del portal de cuentas, roles y concesiones por pantalla.
+- `tv-app/.../LoopPlayer.kt` (2.13, base de la 2.14) — el acuse honesto por la otra
+  punta: `awaitVideoStart()` espera el primer fotograma, `anunciar()` contesta al
+  `ack` con el motivo en vez de con un «reproduciendo» que nunca se vio, y
+  `alSinImagen()` para el bucle cuando ninguna pieza arranca. Encaja con el
+  vigilante de atasco: `awaitVideoStart()` mira el arranque y `awaitVideoEnd()` el
+  desarrollo, así que hay un solo vigilancia por pieza y los reintentos
+  (`INTENTOS_PIEZA`) los cubren las dos.
+- `installer/installer.iss` y `installer/build-installer.ps1` — `KioskCast-Setup.exe`
+  (Node portable + NSSM + Inno Setup). Registra el hub como servicio
+  `KioskCastHub` con reinicio automático a los 5 s, abre los puertos del cortafuegos
+  y no toca `data\` ni `public\media\` al instalar ni al desinstalar.
+
+Para regenerar el instalador (el `.exe` no va al repo; pesa 26 MB y Drive bloquea
+los builds):
+
+```powershell
+winget install --id JRSoftware.InnoSetup        # hace falta la primera vez
+powershell -NoProfile -ExecutionPolicy Bypass -File installer\build-installer.ps1
+```
+
+El binario sale a `%LOCALAPPDATA%\kioskcast-build\dist-installer\output\KioskCast-Setup.exe`.
+Para probarlo sin tocar una instalación de verdad, con otro servicio y otros puertos:
+
+```powershell
+... -File installer\build-installer.ps1 -ServiceName KioskCastHubTest -HttpPort 8441 `
+    -UdpPort 8442 -DefaultRoot "{sd}\KioskCastTest\hub"
+```
+
 
 ## Cómo comprobarlo en un TV
 
@@ -75,9 +120,14 @@ códec del fabricante.
 ## Pendientes y operación
 
 - Emitir 1080p en esta flota. El `IQOR_BUK_vid.mp4` original (1440p High@L5)
-  sigue en el hub: no emitirlo en este modelo.
-- El arreglo del analizador (rechazar o recodificar 1440p/High@L5 y validar el
-  contenedor con una decodificación completa) corresponde al hub de producción,
-  que no está en este repositorio, igual que la fuente de la APK 2.13 instalada.
+  sigue en el hub: no emitirlo en este modelo. Ahora el panel lo dice al subirlo
+  (`hub/analizar-medio.js`) y ofrece la recodificación (`hub/recodificar.js`).
+- Falta por probar en el aparato: la recuperación con el códec ya trabado. El
+  `reproductor reiniciado por …` sale en el log del TV, pero si el fabricante
+  deja el códec inutilizado por debajo del proceso, sólo el reinicio del TV lo
+  limpia (así pasó en el Apollo 4K).
 - Verificado el 2026-11-02 tras reiniciar el TV: la 1080p de iQor y la
   recodificación de Mora reproducen con `media.codec` al 6-8 % de CPU.
+- APK 2.14 (`versionCode` 18) en `tv-app/dist`, firmada con el `debug.keystore`
+  de esta PC (certificado `9b16f4c8…`, el mismo de la 2.13): se instala encima sin
+  perder el token ni el host guardados en el TV.

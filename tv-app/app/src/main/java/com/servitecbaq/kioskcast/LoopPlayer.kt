@@ -693,7 +693,7 @@ class LoopPlayer(context: Context) {
             runCatching { mp.reset() }
             runCatching { mp.release() }
         }
-        if (error != null) alFallarPieza?.invoke(hash, error)
+        error?.let { alFallarPieza?.invoke(hash, it) }
         return error
     }
 
