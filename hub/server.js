@@ -263,18 +263,36 @@ function usuarioDePeticion(req) {
 }
 
 // ---------------------------------------------------------------- IP local en la LAN
-function lanIp() {
-  const ifs = os.networkInterfaces();
-  const all = [];
-  for (const list of Object.values(ifs)) {
-    for (const a of list || []) {
-      if (a.family === 'IPv4' && !a.internal) all.push(a.address);
+// Se calcula en cada uso. Un arranque antes de que DHCP reparta dirección no debe dejar al
+// hub anunciado 127.0.0.1 de por vida: esa dirección se escribe en el `hub_host` de todas
+// las pantallas que pregunten por UDP y deja el kiosco sin hub hasta que alguien la borre.
+function ipsLan() {
+  const out = [];
+  for (const lista of Object.values(os.networkInterfaces())) {
+    for (const a of lista || []) {
+      const ip = cleanIp(a.address);
+      const esV4 = a.family === 'IPv4' || (a.family === 'IPv6' && ip.includes('.'));
+      // link-local (169.254) y loopback no sirven para que otro equipo te llame
+      if (!esV4 || a.internal || /^127\./.test(ip) || /^169\.254\./.test(ip)) continue;
+      out.push(ip);
     }
   }
-  const pick = (re) => all.find((a) => re.test(a));
-  return pick(/^192\.168\./) || pick(/^10\./) || pick(/^172\.(1[6-9]|2\d|3[01])\./) || all[0] || '127.0.0.1';
+  return out;
 }
-const HUB_IP = lanIp();
+
+/** `desde`: IP del que pregunta; si hay una interfaz en su mismo /24, esa es la que ve. */
+function ipLan(desde) {
+  const ips = ipsLan();
+  if (!ips.length) return null;
+  if (desde) {
+    const d = cleanIp(desde);
+    const prefijo = (x) => x.split('.').slice(0, 3).join('.');
+    const misma = ips.find((x) => prefijo(x) === prefijo(d));
+    if (misma) return misma;
+  }
+  const pick = (re) => ips.find((a) => re.test(a));
+  return pick(/^192\.168\./) || pick(/^10\./) || pick(/^172\.(1[6-9]|2\d|3[01])\./) || ips[0];
+}
 
 // ---------------------------------------------------------------- base de datos
 const db = new Database(DB_FILE);
@@ -525,7 +543,7 @@ function mediaPath(m) {
 }
 
 function mediaUrl(m, host) {
-  return `http://${host || HUB_IP}:${PORT}${mediaPath(m)}`;
+  return `http://${host || ipLan()}:${PORT}${mediaPath(m)}`;
 }
 
 // Las capturas de pantalla viven en data/ (no en public/): solo las ve el panel, con sesión.
@@ -539,8 +557,8 @@ function shotPath(deviceId) {
 // ---------------------------------------------------------------- comandos hacia un TV
 /**
  * Media: se reescribe la URL de cada pieza con la dirección por la que ESA pantalla ve el
- * hub (la IP local del socket). HUB_IP es la interfaz que el arranque eligió; si el hub
- * tiene varias tarjetas o cambió de IP, una URL única para todas no cuadra con el host al
+ * hub (la IP local del socket). `ipLan()` es el último recurso: si el hub tiene varias
+ * tarjetas o cambió de IP, una URL única para todas no cuadra con el host al
  * que la pantalla está conectada y el agente rechazaría la descarga — con la lista anterior
  * (ya borrada del hub) siguiendo en pantalla.
  */
@@ -548,7 +566,7 @@ function deliver(tv, action, extra = {}) {
   const id = `c${++cmdSeq}`;
   const payload = { ...extra };
   if (Array.isArray(payload.playlist)) {
-    payload.playlist = payload.playlist.map((p) => ({ ...p, url: mediaUrl(p, tv.hubHost || HUB_IP) }));
+    payload.playlist = payload.playlist.map((p) => ({ ...p, url: mediaUrl(p, tv.hubHost || ipLan()) }));
   }
   const msg = { type: 'command', id, action, ...payload };
   try {
@@ -641,7 +659,7 @@ const soloGestion = (req, res, next) =>
 app.get('/api/health', (req, res) => {
   const suyas = pantallasPara(req.usuario);
   res.json({
-    ok: true, name: os.hostname(), host: HUB_IP, port: PORT, udpPort: UDP_PORT,
+    ok: true, name: os.hostname(), host: ipLan(req.socket.remoteAddress), port: PORT, udpPort: UDP_PORT,
     uptime: Math.round(process.uptime()), rol: req.usuario.role,
     screens: { online: suyas.filter((s) => s.online).length, total: suyas.length },
     media: db.prepare('SELECT COUNT(*) AS n FROM media').get().n,
@@ -835,7 +853,7 @@ app.post('/api/media/upload', soloGestion, upload.single('file'), asyncH(async (
     pushMediaIndex();
     res.json({
       ok: true, name, sha256, bytes: req.file.size,
-      url: mediaUrl({ name, sha256 }), path: mediaPath({ name, sha256 }),
+      url: mediaUrl({ name, sha256 }, ipLan(req.socket.remoteAddress)), path: mediaPath({ name, sha256 }),
       video, aviso: video && video.veredicto !== 'ok' ? textoAnalisis(video) : null,
     });
   } catch (e) {
@@ -1379,10 +1397,22 @@ const heartbeatTimer = setInterval(() => {
 heartbeatTimer.unref();
 
 // ---------------------------------------------------------------- descubrimiento UDP
+let ultimoAvisoSinIp = 0;
 const udp = dgram.createSocket('udp4');
 udp.on('message', (msg, rinfo) => {
   if (msg.toString('utf8').trim() !== 'KC_DISCOVER') return;
-  const reply = JSON.stringify({ type: 'kioskcast-hub', name: os.hostname(), host: HUB_IP, httpPort: PORT, wsPath: WS_PATH, secret: HUB_SECRET });
+  const host = ipLan(rinfo.address);
+  // Sin IP utilizable se calla: responder con 127.0.0.1 escribe una dirección muerta en el
+  // `hub_host` de la pantalla y ahí se queda aunque el hub revuelva con red — el kiosco se
+  // pondría a buscar el hub en sí mismo.
+  if (!host) {
+    if (Date.now() - ultimoAvisoSinIp > 60000) {
+      ultimoAvisoSinIp = Date.now();
+      addLog('hub', 'descubrimiento UDP sin IP de LAN: no se responde');
+    }
+    return;
+  }
+  const reply = JSON.stringify({ type: 'kioskcast-hub', name: os.hostname(), host, httpPort: PORT, wsPath: WS_PATH, secret: HUB_SECRET });
   udp.send(reply, rinfo.port, rinfo.address);
 });
 udp.on('error', (e) => addLog('hub', `UDP ${UDP_PORT}: ${e.code || e.message}`));
@@ -1439,10 +1469,11 @@ async function revisarMediosSinAnalizar() {
 }
 
 server.listen(PORT, () => {
+  const ip = ipLan() || 'sin IP de LAN';
   console.log('──────────────────────────────────────────────────');
   console.log('  KioskCast Hub');
-  console.log(`  Portal:  http://${HUB_IP}:${PORT}`);
-  console.log(`  WebSocket: ws://${HUB_IP}:${PORT}${WS_PATH}`);
+  console.log(`  Portal:  http://${ip}:${PORT}`);
+  console.log(`  WebSocket: ws://${ip}:${PORT}${WS_PATH}`);
   console.log(`  Descubrimiento UDP: puerto ${UDP_PORT}`);
   console.log(`  Medios:  ${MEDIA_DIR}`);
   console.log(`  Secreto (handshake TV): ${HUB_SECRET}`);
@@ -1452,7 +1483,8 @@ server.listen(PORT, () => {
     ? `  Cuentas del portal: ${nCuentas} (${nAdmin} con mando)`
     : '  Contraseña del portal: FALTA — ejecuta «node server.js --set-password»');
   console.log('──────────────────────────────────────────────────');
-  addLog('hub', `hub arrancado en ${HUB_IP}:${PORT} (udp ${UDP_PORT})`);
+  addLog('hub', `hub arrancado en ${ip}:${PORT} (udp ${UDP_PORT})`);
+  if (ip === 'sin IP de LAN') addLog('hub', 'sin IP de LAN: el descubrimiento UDP no responde hasta que el equipo tenga red');
   revisarMediosSinAnalizar().catch((e) => addLog('hub', `repaso de medios: ${e.message}`));
 });
 
