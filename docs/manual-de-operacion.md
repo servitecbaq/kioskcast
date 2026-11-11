@@ -231,9 +231,11 @@ antes de compilar**, si no, dos instaladores distintos dirán lo mismo.
 cd hub && npm install && node server.js
 ```
 
-Al arrancar imprime el portal y el **secreto** (64 hex): es la credencial con la que se
-registran las APK, guardada en `hub/data/hub-secret.json`. **Antes del primer uso**, una
-sola vez:
+Al arrancar imprime el portal y la **huella del secreto** (los ocho primeros caracteres de
+los 64 hex): es la credencial con la que se registran las APK, guardada entera en
+`hub/data/hub-secret.json`. La huella sirve para comprobar dos equipos comparten el mismo
+secreto; el valor completo no se imprime, porque el arranque del servicio queda copiado en
+el log. **Antes del primer uso**, una sola vez:
 
 ```bash
 node server.js --set-password            # o --set-password TU_USUARIO

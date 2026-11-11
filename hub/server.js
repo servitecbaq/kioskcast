@@ -1476,7 +1476,10 @@ server.listen(PORT, () => {
   console.log(`  WebSocket: ws://${ip}:${PORT}${WS_PATH}`);
   console.log(`  Descubrimiento UDP: puerto ${UDP_PORT}`);
   console.log(`  Medios:  ${MEDIA_DIR}`);
-  console.log(`  Secreto (handshake TV): ${HUB_SECRET}`);
+  // Huella, no el secreto: este arranque se copia al log del servicio y desde ahí cualquiera
+  // que lea la carpeta tendría la credencial de todas las APK. La huella basta para confirmar
+  // que dos equipos comparten el mismo secreto; el valor entero está en data/hub-secret.json.
+  console.log(`  Secreto (handshake TV): ${HUB_SECRET.slice(0, 8)}…  [${SECRET_FILE}]`);
   const nCuentas = db.prepare('SELECT COUNT(*) AS n FROM users').get().n;
   const nAdmin = db.prepare("SELECT COUNT(*) AS n FROM users WHERE role = 'admin' AND activo = 1").get().n;
   console.log(nCuentas

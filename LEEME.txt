@@ -153,7 +153,8 @@ Actualizar el hub: para el servicio, reemplaza los archivos de la carpeta hub
        cd /opt/kioskcast/hub
        npm install
        node server.js --set-password     # contraseña del portal (una sola vez)
-       node server.js                    # prueba manual: debe imprimir portal y secreto
+       node server.js                    # prueba manual: imprime portal y huella del
+                                         # secreto (el secreto entero esta en hub\data\hub-secret.json)
 
 3. Servicio con systemd — crea /etc/systemd/system/kioskcast.service:
 
@@ -176,7 +177,7 @@ Actualizar el hub: para el servicio, reemplaza los archivos de la carpeta hub
 
        sudo systemctl daemon-reload
        sudo systemctl enable --now kioskcast
-       journalctl -u kioskcast -f     # ver arranque, secreto y logs
+       journalctl -u kioskcast -f     # ver arranque, huella del secreto y logs
 
 4. Cortafuegos (ufw):
 

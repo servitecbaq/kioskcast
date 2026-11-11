@@ -517,7 +517,8 @@ vuelvan a abrirse:
 ## Seguridad
 
 - Secreto de handshake de 64 hex por hub, generado al primer arranque, guardado en
-  `hub/data/hub-secret.json` (excluido de git), impreso solo por consola.
+  `hub/data/hub-secret.json` (excluido de git). Por consola solo sale su huella —los ocho
+  primeros caracteres—: el arranque del servicio queda copiado en el log del hub.
 - Sin el header `X-Kiosk-Secret` correcto no se puede registrar una pantalla falsa;
   y un panel no puede enviar ese header desde un navegador.
 - **El portal va por cuentas** (la que crea el CLI es `servitecbaq` si no se le nombra otra): la
@@ -546,7 +547,7 @@ APK de vuelta al repo (`tv-app/dist/`).
 ```bash
 cd hub
 npm install          # primera vez (better-sqlite3 usa binario precompilado)
-node server.js       # imprime el secreto y la IP; portal en http://<ip>:8421
+node server.js       # imprime la huella del secreto y la IP; portal en http://<ip>:8421
 ```
 
 La guía completa de despliegue (Windows como servicio, Linux/Raspberry Pi con
