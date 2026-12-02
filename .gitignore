@@ -25,6 +25,13 @@ runtime/
 .env
 .env.*
 
+# Clave de firma de la APK. El keystore y sus contraseñas no van al repo ni bajo GPL:
+# quien reciba el código tiene que firmar su propia versión con su propia clave.
+*.jks
+*.keystore
+keystore.properties
+signing/
+
 *.log
 
 # Andamio de nube aparte que vive en esta carpeta de trabajo: no es el producto

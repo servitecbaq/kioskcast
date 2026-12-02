@@ -5,6 +5,10 @@ controla una o varias **pantallas** (APK kiosco en TV / caja Android) y un **pan
 para operarlo todo desde el navegador. Nada pasa por internet: medios, comandos y estado
 circulan solo por la red local.
 
+Todo lo de este repo está bajo **GPL-3.0** (`LICENSE`, con el aviso en `NOTICE`): usar, copiar y
+modificar es libre; quien reparta el programa —el instalador, la APK o una copia con cambios—
+publica los suyos bajo la misma licencia.
+
 ## Piezas
 
 | Pieza | Tecnología | Dónde |

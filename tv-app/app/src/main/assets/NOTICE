@@ -1,0 +1,23 @@
+KioskCast — hub, panel y agente para Android TV
+Copyright (C) 2026 Servitecbaq (David Fragozo <servitecbaq@gmail.com>)
+
+Este programa es software libre: puede redistribuirlo y/o modificarlo bajo los términos
+de la GNU General Public License publicada por la Free Software Foundation, bien en la
+versión 3 de la Licencia, o (a su elección) cualquier versión posterior.
+
+Se distribuye con la esperanza de que sea útil, pero SIN NINGUNA GARANTÍA; ni siquiera
+la garantía implícita de COMERCIALIZACIÓN o APTITUD PARA UN PROPÓSITO PARTICULAR.
+Vea la GNU General Public License para más detalles.
+
+Debería haber recibido una copia de la GNU General Public License junto con este
+programa (archivo LICENSE). Si no fue así, vea <https://www.gnu.org/licenses/gpl-3.0.txt>.
+
+  Licencia del hub     : hub/server.js, hub/recodificar.js y hub/public/
+  Licencia del agente  : tv-app/ (código Kotlin de la app para Android TV)
+  Licencia del sistema : el conjunto completo — hub, panel, agente e instalador
+
+Los textos de `docs/` y `LEEME.txt` acompañan al programa bajo la misma licencia.
+
+El ffmpeg que el hub se descarga para recodificar no es parte de este programa: es una
+build estática de terceros bajo GPL-3.0 (<https://github.com/eugeneware/ffmpeg-static>)
+que cada instalación baja a `hub/bin/` la primera vez que se necesita.

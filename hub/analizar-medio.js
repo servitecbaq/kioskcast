@@ -1,4 +1,7 @@
 /**
+ * Copyright (C) 2026 Servitecbaq (David Fragozo). Software libre bajo la GNU General Public
+ * License v3 o, a su elección, versión posterior — ver LICENSE y NOTICE. SIN NINGUNA GARANTÍA.
+ *
  * Analizador de vídeos sin dependencias: lee lo justo del contenedor MP4/MOV para saber
  * resolución, cuadros por segundo y perfil/nivel de códec, y decide si un televisor Android
  * medio puede decodificarlo.

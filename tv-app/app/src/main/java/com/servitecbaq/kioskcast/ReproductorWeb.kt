@@ -1,3 +1,5 @@
+// Copyright (C) 2026 Servitecbaq (David Fragozo). Software libre bajo la GNU General Public
+// License v3 o, a su elección, versión posterior — ver LICENSE y NOTICE. SIN NINGUNA GARANTÍA.
 package com.servitecbaq.kioskcast
 
 import android.annotation.SuppressLint

@@ -21,3 +21,6 @@ Los textos de `docs/` y `LEEME.txt` acompañan al programa bajo la misma licenci
 El ffmpeg que el hub se descarga para recodificar no es parte de este programa: es una
 build estática de terceros bajo GPL-3.0 (<https://github.com/eugeneware/ffmpeg-static>)
 que cada instalación baja a `hub/bin/` la primera vez que se necesita.
+
+Tampoco lo es `hub/public/vendor/lucide.min.js` (iconos del panel), de lucide-icons y
+bajo licencia ISC; se conserva tal cual, sin modificar.

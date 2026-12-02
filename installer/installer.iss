@@ -59,6 +59,9 @@ AppPublisherURL={#MyAppURL}
 DefaultDirName={#DefaultRoot}
 DisableProgramGroupPage=yes
 DisableWelcomePage=no
+; La GPL-3.0 exige que quien reciba el programa reciba el texto de la licencia: esta página la
+; muestra antes de instalar y sale del LICENSE que build-installer.ps1 mete en el stage.
+LicenseFile={#StageDir}\app\LICENSE
 PrivilegesRequired=admin
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
