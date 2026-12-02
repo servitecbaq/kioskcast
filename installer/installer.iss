@@ -49,6 +49,10 @@
 #ifndef OutputBaseFilename
   #define OutputBaseFilename "KioskCast-Setup"
 #endif
+; Icono propio, generado desde hub\public\img\brand\favicon-180.png (ver LEEME, apartado del
+; instalador). Sin él, Explorer y "Aplicaciones" usan el icono del archivo que se declare en
+; UninstallDisplayIcon —antes era node.exe, así que el hub aparecía con el logo de Node.js.
+#define KcIcon "kioskcast.ico"
 
 [Setup]
 AppId={#AppId}
@@ -56,6 +60,10 @@ AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppPublisher={#MyAppPublisher}
 AppPublisherURL={#MyAppURL}
+AppSupportURL={#MyAppURL}
+AppUpdatesURL={#MyAppURL}
+AppContact={#MyAppPublisher} — https://servitecbaq.com
+AppComments=Señalización digital en red local: hub, panel web y agente para Android TV. Software libre bajo GPL-3.0.
 DefaultDirName={#DefaultRoot}
 DisableProgramGroupPage=yes
 DisableWelcomePage=no
@@ -63,6 +71,16 @@ DisableWelcomePage=no
 ; muestra antes de instalar y sale del LICENSE que build-installer.ps1 mete en el stage.
 LicenseFile={#StageDir}\app\LICENSE
 PrivilegesRequired=admin
+SetupIconFile={#KcIcon}
+; Los datos que lee Explorer, "Aplicaciones" y el propio instalador. Inno rellena Empresa y
+; Producto de AppPublisher y AppName, pero deja FileVersion y Copyright vacíos si no se los
+; das: un .exe sin versión propia parece un artefacto a medio compilar.
+VersionInfoVersion={#MyAppVersion}
+VersionInfoProductName={#MyAppName}
+VersionInfoProductVersion={#MyAppVersion}
+VersionInfoProductTextVersion={#MyAppVersion}
+VersionInfoDescription={#MyAppName} Setup
+VersionInfoCopyright=Copyright (C) 2026 {#MyAppPublisher}. Software libre bajo la GPL-3.0, sin garantía.
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0
@@ -70,9 +88,18 @@ OutputDir=output
 OutputBaseFilename={#OutputBaseFilename}
 Compression=lzma2/max
 SolidCompression=yes
-UninstallDisplayIcon={app}\runtime\node.exe
+; El icono del paso anterior, no node.exe: en "Aplicaciones y características" el hub se ve como
+; KioskCast, no como un bulto de Node.js.
+UninstallDisplayIcon={app}\KioskCast.ico
 UninstallDisplayName={#MyAppName}
 SetupLogging=yes
+
+[Messages]
+; Windows no deja tocar el texto de su propia ventana de UAC, así que lo que el instalador va a
+; hacer en el equipo se dice aquí, en la primera página, antes de que nadie pulse nada: sin esto
+; se le da a "Sí" a ciegas y después aparecen un servicio nuevo y dos reglas de cortafuegos que
+; nadie explicó. Es el sitio donde más desconfianza se genera, así que va contado de entrada.
+WelcomeLabel2=Esto instala el hub de KioskCast (Servitecbaq) en este equipo.%n%nQué hace exactamente, y para qué le sirve el mando de administrador:%n- Copia el hub en la carpeta que elija y registra un servicio de Windows llamado «{#ServiceName}», que es lo que levanta el panel y reparte el contenido a las pantallas al encender el equipo.%n- Abre el puerto TCP {#HttpPort} y el UDP {#UdpPort} en el cortafuegos, sólo en redes privadas o de dominio, para que las pantallas lo encuentren en la red local.%n%nNo toca nada más del sistema, no se conecta a internet y no envía datos fuera de la red. Es software libre bajo la GPL-3.0: sin garantía, y con derecho a ver y cambiar el código.
 
 [Tasks]
 ; La casilla del final. Se atiende en [Run] con su bandera postinstall, no en ssPostInstall: ese
@@ -86,6 +113,9 @@ Name: launchpanel; Description: "Abrir el panel de KioskCast en el navegador (ht
 Source: {#StageDir}\app\*; DestDir: {app}; Flags: recursesubdirs createallsubdirs ignoreversion
 Source: {#StageDir}\bin\node.exe; DestDir: {app}\runtime; Flags: ignoreversion
 Source: {#StageDir}\bin\nssm.exe; DestDir: {app}\runtime; Flags: ignoreversion
+; Junto al ejecutable, y no sólo dentro del .exe: es el icono que declara UninstallDisplayIcon,
+; así que "Aplicaciones" lo lee de aquí.
+Source: {#KcIcon}; DestDir: {app}; Flags: ignoreversion
 
 [Dirs]
 Name: {app}\data; Flags: uninsneveruninstall
@@ -330,12 +360,20 @@ end;
 ; 1) dejar limpio el registro del servicio si algo lo dejó huérfano
 Filename: {app}\runtime\nssm.exe; Parameters: "remove {#ServiceName} confirm"; WorkingDir: {app}; Flags: runhidden
 
-; 2) cortafuegos: primero se quitan las reglas del mismo nombre para no duplicarlas en cada actualización.
-;    El nombre lleva el del servicio, así que una instalación de pruebas (otro servicio, otros puertos)
-;    no borra las reglas del hub de verdad. La regla «KioskCast TCP/UDP» que dejó en su día el despliegue
-;    manual sigue ahí, intacta y sin duplicar.
-Filename: {sys}\WindowsPowerShell\v1.0\powershell.exe; Parameters: "-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ""Remove-NetFirewallRule -DisplayName '{#ServiceName} TCP' -ErrorAction SilentlyContinue; New-NetFirewallRule -DisplayName '{#ServiceName} TCP' -Direction Inbound -Action Allow -Protocol TCP -LocalPort {#HttpPort} -Profile Private,Domain | Out-Null"""; Flags: runhidden
-Filename: {sys}\WindowsPowerShell\v1.0\powershell.exe; Parameters: "-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ""Remove-NetFirewallRule -DisplayName '{#ServiceName} UDP' -ErrorAction SilentlyContinue; New-NetFirewallRule -DisplayName '{#ServiceName} UDP' -Direction Inbound -Action Allow -Protocol UDP -LocalPort {#UdpPort} -Profile Private,Domain | Out-Null"""; Flags: runhidden
+; 2) cortafuegos. Antes esto pasaba por powershell.exe con -ExecutionPolicy Bypass, y un
+;    instalador que suelta una consola con la política de ejecución apagada es exactamente el
+;    patrón que vigilan los antivirus y el control de aplicaciones: daba igual que el resto
+;    estuviera limpio. netsh.exe es binario de Microsoft, firmado, y hace lo mismo en dos líneas.
+;    Se quita primero la regla del mismo nombre para no duplicarla en cada actualización. El
+;    nombre lleva el del servicio, así que una instalación de pruebas (otro servicio, otros
+;    puertos) no borra las reglas del hub de verdad. La regla «KioskCast TCP/UDP» que dejó en su
+;    día el despliegue manual sigue ahí, intacta y sin duplicar.
+;    profile=private,domain (y no "any"): el hub sólo se expone en redes de la casa o de dominio,
+;    nunca en una red pública que alguien active en el portátil del hub.
+Filename: {sys}\netsh.exe; Parameters: "advfirewall firewall delete rule name=""{#ServiceName} TCP"" dir=in"; Flags: runhidden
+Filename: {sys}\netsh.exe; Parameters: "advfirewall firewall add rule name=""{#ServiceName} TCP"" dir=in action=allow protocol=tcp localport={#HttpPort} profile=private,domain description=""KioskCast: panel y reparto del hub"""; Flags: runhidden
+Filename: {sys}\netsh.exe; Parameters: "advfirewall firewall delete rule name=""{#ServiceName} UDP"" dir=in"; Flags: runhidden
+Filename: {sys}\netsh.exe; Parameters: "advfirewall firewall add rule name=""{#ServiceName} UDP"" dir=in action=allow protocol=udp localport={#UdpPort} profile=private,domain description=""KioskCast: descubrimiento del hub por UDP"""; Flags: runhidden
 
 ; 3) el servicio que levanta el hub con el Windows, con el node.exe empaquetado y sus puertos fijados
 Filename: {app}\runtime\nssm.exe; Parameters: "install {#ServiceName} ""{app}\runtime\node.exe"""; WorkingDir: {app}; Flags: runhidden
@@ -361,4 +399,5 @@ Filename: {app}\runtime\nssm.exe; Parameters: "stop {#ServiceName}"; RunOnceId: 
 Filename: {app}\runtime\nssm.exe; Parameters: "remove {#ServiceName} confirm"; RunOnceId: kcRemove; Flags: runhidden
 ; por si nssm.exe ya no estuviera en la carpeta: sc se ocupa de un servicio huérfano
 Filename: {sys}\sc.exe; Parameters: "delete {#ServiceName}"; RunOnceId: kcScDelete; Flags: runhidden
-Filename: {sys}\WindowsPowerShell\v1.0\powershell.exe; Parameters: "-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ""Remove-NetFirewallRule -DisplayName '{#ServiceName} TCP' -ErrorAction SilentlyContinue; Remove-NetFirewallRule -DisplayName '{#ServiceName} UDP' -ErrorAction SilentlyContinue"""; RunOnceId: kcFirewall; Flags: runhidden
+Filename: {sys}\netsh.exe; Parameters: "advfirewall firewall delete rule name=""{#ServiceName} TCP"" dir=in"; RunOnceId: kcFwTcp; Flags: runhidden
+Filename: {sys}\netsh.exe; Parameters: "advfirewall firewall delete rule name=""{#ServiceName} UDP"" dir=in"; RunOnceId: kcFwUdp; Flags: runhidden

@@ -57,6 +57,80 @@ LO COMODO: KioskCast-Setup.exe (doble clic y Siguiente -> Siguiente)
      se avisa en el log. Para ponerlas despues, en la carpeta del hub:
      node server.js --set-password
 
+   QUE VA A DECIR WINDOWS AL INSTALARLO (y por que):
+
+   Hay DOS avisos distintos de Windows y se responden de forma diferente. Medido en este PC
+   (Windows 11 build 26300): Smart App Control esta ON en modo evaluacion
+   (VerifiedAndReputablePolicyState=1), y el build de pruebas sin firmar salio bloqueado.
+
+   1) "Control inteligente de aplicaciones" (Smart App Control, solo Windows 11).
+      Bloqueo DIRECTO: "podria no ser seguro... bloqueamos C:\...\KioskCast-Setup.exe porque no
+      pudimos comprobar su publicador", y NO hay boton de "Ejecutar de todos modos" --Microsoft
+      lo dice literal: no hay forma de saltarse la proteccion para una app concreta. SAC evalua
+      cada ejecutable que se levanta y, si no esta firmado con certificado de codigo, lo corta.
+      Tampoco vale con firmar solo el .exe de fuera: en los instaladores de un solo archivo de
+      Inno, SetupLdr extrae un ".tmp" y lo ejecuta, y ese ".tmp" no lleva firma (lo reportan asi
+      varios fabricantes con certificados validos). Es decir: con SAC encendido, un instalador
+      propio sin certificado de AC NO pasa, y con certificado todavia hay que demostrar que pasa
+      el ".tmp". Lo que si funciona con SAC de fabrica es la Microsoft Store.
+   2) El aviso azul clasico de SmartScreen (Windows 10 y Windows 11 con SAC apagado).
+      Ese si se salta: "Mas informacion" -> "Ejecutar de todos modos". Es lo que va a ver la
+      mayoria de los PCs de clientes de a pie, y lo que hay que decirles.
+
+   En los dos casos el archivo no es sospechoso: en este PC, medido el 2026-12-02, el historico
+   de Defender tiene 0 detecciones sobre todo el arbol de KioskCast. SmartScreen y SAC no miran
+   el contenido; miran si quien firma tiene confianza. Como la GPL no paga certificados, hoy la
+   respuesta es la frase del punto 2 y, si alguien quiere comprobar el archivo antes de abrirlo,
+   el sha256 esta impreso en el manifiesto que sale al lado del .exe (KioskCast-Setup.txt):
+
+       Get-FileHash .\KioskCast-Setup.exe -Algorithm SHA256
+
+   Lo que si se quito, porque era desconfianza falsa (el programa no la necesita):
+
+   - El .exe no llevaba version propia ni "derechos de copia": Explorer y
+     "Aplicaciones y caracteristicas" mostraban FileVersion vacio y 2.14.0 mientras la
+     APK iba por 2.17. Ahora installer.iss rellena VersionInfoVersion /
+     VersionInfoProductVersion / VersionInfoCopyright / VersionInfoDescription, y la
+     version sale de hub\package.json, que desde el 2026-12-02 esta alineado con la APK
+     (2.17.0). Un numero que no cuadra es lo primero que hace dudar a un tecnico.
+   - La entrada de desinstalar usaba como icono runtime\node.exe, asi que el hub
+     aparecia en "Aplicaciones" con el logo de Node.js: parecia que habian instalado
+     Node. Ahora hay icono propio (installer\kioskcast.ico, regenerable con
+     installer\make-icon.ps1) dentro del .exe y en la carpeta del hub.
+   - Las reglas de cortafuegos se creaban con powershell.exe -ExecutionPolicy Bypass.
+     Un instalador que suelta una consola con la politica de ejecucion apagada es el
+     patron que vigilan antivirus y EDR, y ademas salia con runhidden (sin ventana).
+     Ahora es netsh.exe advfirewall: binario de Microsoft, firmado, sin bypass. Medido
+     pasando la misma linea de comandos que arma Inno (con las comillas dobles que
+     escribe el [Run]): "add rule ... profile=private,domain" responde Aceptar y la
+     regla sale Enabled=True Action=Allow Profile=Domain,Private; "delete rule name=..."
+     dice "Se eliminaron 1 reglas". Ojo: netsh admite la lista de perfiles, pero NO si
+     se le pasa todo como un solo argumento (ahi da "numero de argumentos no valido").
+     Queda pendiente la prueba dentro del instalador real: en este PC, con SAC ON, el
+     build de pruebas ni llega a arrancar.
+   - La pagina de bienvenida cuenta ella sola lo que el instalador va a hacer (servicio
+     KioskCastHub + dos puertos en el cortafuegos) y que el programa es GPL-3.0 y no
+     sale de la red. El texto de la ventana de UAC no se puede personalizar: eso lo
+     escribe Windows, y es la razon de quedarse con la explicacion en el wizard.
+
+   Lo que queda, y cuanto cuesta:
+
+   - El aviso NO se quita desde el codigo. Hace falta un certificado de firma de codigo
+     de una AC (Azure Trusted Signing, o un OV/EV de pago). Con el, el UAC deja de decir
+     "Aplicacion no identificada" y SmartScreen deja de avisar en cuanto el .exe tiene
+     reputacion de descargas; no hay forma de declarar esa reputacion a mano.
+   - Un certificado autofirmado no sirve para clientes: Windows solo confia en las raices
+     de su programa. Si sirve para los PCs que tu administras (instalando tu raiz en
+     "Entidades de certificacion de raiz de confianza" + "Confianza de codigo"), y aun
+     asi SAC lo sigue cortando porque la raiz no esta en el programa de Microsoft.
+   - Con SAC encendido hay un problema extra propio de Inno: el ".tmp" que SetupLdr extrae
+     y ejecuta no lleva firma, y hay fabricantes con certificado valido que lo tienen
+     bloqueado por eso. Antes de gastar dinero en un certificado hay que probar que ese
+     ".tmp" pasa; si no pasa, las vias que quedan son la Microsoft Store (SAC confia en
+     ella por diseno) o un paquete sin instalador: un .zip con el hub y un script que
+     registre la tarea de arranque, donde todos los .exe del paquete serian firmados por
+     otros (node.exe lo firma OpenJS Foundation; nssm.exe NO esta firmado, medido).
+
    Como se fabrica el .exe (solo si vas a cambiar el hub):
 
        powershell -NoProfile -ExecutionPolicy Bypass -File installer\build-installer.ps1
@@ -73,10 +147,12 @@ LO COMODO: KioskCast-Setup.exe (doble clic y Siguiente -> Siguiente)
    Cada .exe sale con su manifiesto al lado (KioskCast-Setup.txt): versión del hub, commit de
    git empaquetado, sha256, tamaño, nombre del servicio y puertos, el Node incluido, y si el
    server.js del stage lleva ya el aviso de playback. Sirve para responder "¿qué hub trae este
-   instalador?" sin desempaquetar nada: los .exe no llevan versión por ningún lado.
-   La versión que declara el instalador sale de hub\package.json (ahora 2.14.0), así que al
-   cambiar el hub se sube ahí la versión ANTES de compilar; si no, dos instaladores distintos
-   dirán lo mismo y sólo el sha256 los distinguirá.
+   instalador?" sin desempaquetar nada.
+   Desde el 2026-12-02 la versión también va DENTRO del .exe (VersionInfoProductVersion y
+   VersionInfoVersion en installer.iss), así que Explorer y "Aplicaciones y características" la
+   muestran sin abrir el manifiesto. Sale de hub\package.json (ahora 2.17.0, alineada con la APK
+   para que un mismo número no signifique dos cosas distintas), así que al cambiar el hub se
+   sube ahí la versión ANTES de compilar.
 
    Para PROBARLO en un PC que ya tiene el hub arriba, sin tocarlo (otro servicio, otros
    puertos, otra carpeta y otro AppId, que es lo que usa Inno para saber "esto ya está

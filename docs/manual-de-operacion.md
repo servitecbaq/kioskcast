@@ -1,6 +1,6 @@
 # KioskCast — Manual de funcionamiento
 
-Versión de referencia: hub **2.14.0** · APK de las pantallas **2.17** (versionCode 21).
+Versión de referencia: hub **2.17.0** · APK de las pantallas **2.17** (versionCode 21).
 Escrito el 2026-11-03 sobre lo que hace el código, no sobre lo que debería hacer.
 Para volver a sacar el PDF tras tocar este archivo: `node docs/hacer-pdf.mjs docs/manual-de-operacion.md`.
 
@@ -213,7 +213,8 @@ que arranca con el PC.
 - Queda en `C:\KioskCast\hub`, el servicio se llama **`KioskCastHub`** (autoarranque; si el
   proceso cae, NSSM lo levanta a los 5 s) y el log en `C:\KioskCast\hub\data\hub-servicio.log`
   (rota a los 2 MB).
-- Reglas de cortafuegos `KioskCastHub TCP` (8421) y `KioskCastHub UDP` (8422).
+- Reglas de cortafuegos `KioskCastHub TCP` (8421) y `KioskCastHub UDP` (8422), en los perfiles
+  **privado y dominio** (nunca en una red pública). Las crea `netsh advfirewall`, sin consolas.
 - El instalador **no toca nunca**, ni al instalar ni al desinstalar: `hub\data\` y
   `hub\public\media\`.
 - Despliegue sin pantalla (`/VERYSILENT`, GPO/SCCM): el portal queda **sin cuentas** y nadie
@@ -222,8 +223,53 @@ que arranca con el PC.
   sha256, servicio, puertos y Node incluido. Es la forma de responder «qué hub trae este
   instalador» sin desempaquetar.
 
-La versión que declara el instalador sale de `hub/package.json`: **se sube ahí la versión
-antes de compilar**, si no, dos instaladores distintos dirán lo mismo.
+La versión del instalador sale de `hub/package.json` y va escrita **dentro** del `.exe`
+(`VersionInfoVersion` y `VersionInfoProductVersion`), así que Explorer y «Aplicaciones y
+características» la muestran sin abrir el manifiesto. Al cambiar el hub se sube ahí la versión
+**antes** de compilar, y se mantiene en el mismo número que la APK: un `.exe` que dice 2.14
+mientras las pantallas dicen 2.17 es lo primero que hace dudar a un técnico.
+
+### Qué va a decir Windows al ejecutarlo
+
+Hay **dos avisos distintos**, y se responden de forma diferente. En el PC de desarrollo está
+medido (Windows 11 build 26300) que **Smart App Control está activado en modo evaluación**, y el
+instalador sin firmar salió **bloqueado**.
+
+1. **Control inteligente de aplicaciones** (Smart App Control, sólo Windows 11). Bloqueo directo:
+   «no pudimos comprobar su publicador», **sin botón de «Ejecutar de todos modos»**: Microsoft
+   dice que no hay forma de saltarse la protección para una app concreta. SAC evalúa cada
+   ejecutable que se levanta y corta los que no están firmados.
+2. **El aviso azul clásico de SmartScreen** (Windows 10, y Windows 11 con SAC apagado). Ése sí se
+   salta: **«Más información» → «Ejecutar de todos modos»**. Es lo que verá la mayoría de los
+   equipos de clientes, y lo que hay que decirles.
+
+Que el archivo no es sospechoso lo confirma el histórico de Defender de este PC: **cero
+detecciones** sobre todo el árbol de KioskCast (medido el 2026-12-02). SmartScreen y SAC no
+miran el contenido; miran si quien firma tiene confianza.
+
+Lo que se le dice a quien lo instala:
+
+1. Si es el aviso azul: «Más información» → «Ejecutar de todos modos».
+2. Si es el bloqueo de Smart App Control: en ese equipo hay que desactivar SAC (Panel de
+   control → Seguridad de Windows → Smart App Control), o instalar desde la Microsoft Store. Es
+   decisión del dueño del equipo, no del programa.
+3. Si quiere comprobar el archivo antes de abrirlo, el sha256 está en el manifiesto de al lado:
+   `Get-FileHash .\KioskCast-Setup.exe -Algorithm SHA256`.
+4. Que el hub no necesita internet: una vez instalado, todo se queda en la red local.
+
+Lo que ya no se puede achacar al instalador, porque se corrigió: metadatos de editor y versión
+vacíos, el icono de Node.js en «Aplicaciones», y un `powershell.exe -ExecutionPolicy Bypass`
+oculto para crear las reglas del cortafuegos (patrón que vigilan los antivirus). La página de
+bienvenida ahora cuenta de entrada que va a registrar un servicio y abrir dos puertos, que es
+para lo que pide administración; el texto de la ventana de UAC no se puede personalizar, es de
+Windows.
+
+Quitar el aviso desde el programa exige un **certificado de firma de código** de una autoridad
+de certificación (Azure Trusted Signing o un OV/EV). Dos advertencias antes de gastar: un
+certificado **autofirmado** no vale (Windows sólo confía en las raíces de su propio programa), y
+en los instaladores de un solo archivo de Inno el `.tmp` que se extrae y se ejecuta no lleva
+firma, que es la causa por la que hay fabricantes con certificado válido igualmente bloqueados
+por SAC. La vía que SAC acepta por diseño es la **Microsoft Store**.
 
 ## 13. Instalar el hub a mano (Linux, Raspberry Pi o si prefieres verlo)
 
