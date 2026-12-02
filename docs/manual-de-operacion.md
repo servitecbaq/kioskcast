@@ -436,6 +436,21 @@ Recodificación y análisis se rehacen solos; lo que no se recupera de ninguna f
 
 ---
 
+## 24. Licencia
+
+El sistema está bajo **GPL-3.0** (texto en `LICENSE`, aviso en `NOTICE`), con Servitecbaq como
+titular. Para el día a día esto significa tres cosas:
+
+- Se puede instalar, usar, copiar y modificar **gratis**, sin pedir permiso ni pagar nada.
+- Quien reparta KioskCast —o una versión suya con cambios— tiene que publicar esos cambios
+  bajo la misma licencia. Nadie puede meterlo cerrado dentro de su propio producto.
+- No hay garantía de ningún tipo. Lo que se rompa en un equipo ajeno no es responsabilidad
+  nuestra, y por eso el despliegue lo hace o lo aprueba el técnico del cliente (§16).
+
+Los vídeos e imágenes del cliente no son parte del programa: la licencia cubre el código, no su
+contenido. El ffmpeg que se descarga la primera vez que hay que recodificar tampoco es nuestro:
+es una build estática de terceros, también GPL-3.0.
+
 ## Lo que KioskCast no hace (para no prometerlo)
 
 - No funciona por internet ni a través de nubes: es red local.

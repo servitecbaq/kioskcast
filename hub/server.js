@@ -1,6 +1,9 @@
 // KioskCast Hub — servidor único: REST + WebSocket + UDP discovery + SQLite + estáticos.
 // Piezas: Express (panel/API), ws (canal con los TV y eventos al panel), better-sqlite3
 // (estado), multer (subida de medios con SHA-256) y dgram (descubrimiento UDP en 8422).
+// Copyright (C) 2026 Servitecbaq (David Fragozo). Software libre bajo la GNU General
+// Public License v3 o, a su elección, versión posterior — ver LICENSE y NOTICE.
+// Se distribuye SIN NINGUNA GARANTÍA.
 import http from 'node:http';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';

@@ -8,6 +8,29 @@ la red local. Nada sale a internet.
 Puertos: TCP 8421 (portal + WebSocket + medios) y UDP 8422 (descubrimiento).
 Se cambian con las variables KIOSKCAST_PORT y KIOSKCAST_UDP_PORT si hiciera falta.
 
+0) LICENCIA — GPL-3.0
+---------------------
+El hub, el panel y el agente de Android TV están bajo la GNU General Public License
+versión 3 (texto entero en LICENSE, aviso en NOTICE). Titular: Servitecbaq —
+David Fragozo <servitecbaq@gmail.com>.
+
+Enterms prácticos:
+ - Cualquiera instala, usa, copia y modifica KioskCast gratis, sin pedir permiso.
+ - Quien lo reparta (un instalador, una APK, una copia del repo con cambios) tiene
+   que publicar esos cambios bajo esta misma licencia. No vale cerrarlo dentro de un
+   producto propio.
+ - No hay garantía ninguna. Nada de lo que se rompa en el equipo de otro es
+   responsabilidad nuestra.
+ - Los vídeos e imágenes que suba un cliente NO son parte del programa: la licencia
+   cubre el código, no su contenido.
+ - ffmpeg tampoco: el hub se descarga una build estática de terceros (GPL-3.0,
+   github.com/eugeneware/ffmpeg-static) la primera vez que hay que recodificar.
+
+Montar un servicio de pago sobre KioskCast (nube, suscripción, soporte, instalación)
+no choca con la GPL: la obligación de publicar cambios nace al distribuir el programa,
+y en un servicio hosted no se distribuye binario. Como el repo es de un solo autor,
+cabría además dual-licenciar una versión cerrada en el futuro sin pedir nada a nadie.
+
 1) INSTALAR EL HUB — WINDOWS
 ----------------------------
 LO COMODO: KioskCast-Setup.exe (doble clic y Siguiente -> Siguiente)

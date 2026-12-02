@@ -1,4 +1,7 @@
 /**
+ * Copyright (C) 2026 Servitecbaq (David Fragozo). Software libre bajo la GNU General Public
+ * License v3 o, a su elección, versión posterior — ver LICENSE y NOTICE. SIN NINGUNA GARANTÍA.
+ *
  * Recodificar vídeos con ffmpeg: el analizador dice que un TV no decodifica cierta pieza y
  * aquí está la salida — bajarla a 1080p (o 4K30), que es lo que aguantan los decodificadores
  * de los Android TV de gama media.

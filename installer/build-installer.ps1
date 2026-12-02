@@ -76,6 +76,13 @@ foreach ($f in @('server.js', 'analizar-medio.js', 'recodificar.js', 'package.js
     if (-not (Test-Path $origen)) { throw "Falta $origen. Ejecuta este script desde la copia del repo." }
     Copy-Item $origen $StageDir
 }
+# La GPL-3.0 exige que quien reciba el programa reciba también la licencia: sin estos dos
+# archivos en {app}, el instalador repartiría binarios sin el texto que ampara ese reparto.
+foreach ($f in @('LICENSE', 'NOTICE')) {
+    $origen = Join-Path $RepoDir $f
+    if (-not (Test-Path $origen)) { throw "Falta $origen (licencia GPL-3.0). Ejecuta desde la copia del repo." }
+    Copy-Item $origen $StageDir
+}
 # public\ viaja entero menos el contenido de media (allí están los vídeos subidos por el panel)
 $src = Join-Path $HubDir 'public'
 $dst = Join-Path $StageDir 'public'
