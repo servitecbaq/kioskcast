@@ -35,6 +35,26 @@ while (i < lineas.length) {
   const m = /^(#{1,4})\s+(.*)$/.exec(l);
   if (m) { salida.push(`<h${m[1].length}>${inline(m[2])}</h${m[1].length}>`); i++; continue; }
   if (/^---+\s*$/.test(l)) { salida.push('<hr>'); i++; continue; }
+  const img = /^!\[([^\]]*)\]\(([^)\s]+)\)\s*$/.exec(l.trim());
+  if (img) {
+    const [, alt, src] = img;
+    const ruta = /^https?:/.test(src)
+      ? src
+      : 'file:///' + resolve(dirname(origen), src).replace(/\\/g, '/');
+    // Un .svg se trata como ilustración (centrada y más pequeña); lo demás, captura de pantalla.
+    const clase = /\.svg(\?|$)/i.test(src) ? ' class="illo"' : '';
+    salida.push(`<figure${clase}><img src="${ruta}" alt="${esc(alt)}">` +
+      `${alt ? `<figcaption>${esc(alt)}</figcaption>` : ''}</figure>`);
+    i++;
+    continue;
+  }
+  if (l.trim() === '[[page]]') { salida.push('<div class="pagebreak"></div>'); i++; continue; }
+  if (/^>\s?/.test(l.trim())) {
+    const par = [];
+    for (; i < lineas.length && /^>\s?/.test(lineas[i].trim()); i++) par.push(lineas[i].trim().replace(/^>\s?/, ''));
+    salida.push(`<blockquote>${inline(par.join(' '))}</blockquote>`);
+    continue;
+  }
   const esItem = /^\s*([-*]\s+|\d+\.\s+)/.test(l);
   if (esItem) {
     const ordenada = /^\s*\d+\.\s+/.test(l);
@@ -65,7 +85,7 @@ while (i < lineas.length) {
   }
   if (l.trim() === '') { i++; continue; }
   const par = [];
-  for (; i < lineas.length && lineas[i].trim() !== '' && !/^(#|```|\s*[-*]\s|---)/.test(lineas[i]); i++)
+  for (; i < lineas.length && lineas[i].trim() !== '' && !/^(#|```|\s*[-*]\s|---|!\[|>)/.test(lineas[i]); i++)
     par.push(lineas[i]);
   salida.push(`<p>${inline(par.join(' '))}</p>`);
 }
@@ -86,6 +106,14 @@ const html = `<!doctype html><html lang="es"><meta charset="utf-8"><title>${inli
  th, td { border: 1px solid #cfd9e6; padding: 4pt 6pt; text-align: left; vertical-align: top; }
  th { background: #e7f4f4; }
  hr { border: 0; border-top: 1px solid #cfd9e6; margin: 14pt 0; }
+ figure { margin: 0 0 12pt; break-inside: avoid; }
+ figure img { width: 100%; border: 1px solid #dbe4ee; border-radius: 4pt; }
+ figure.illo { text-align: center; }
+ figure.illo img { width: 60%; border: 0; }
+ figcaption { font-size: 9pt; color: #5b7186; margin-top: 4pt; }
+ .pagebreak { break-before: page; }
+ blockquote { margin: 0 0 10pt; padding: 7pt 11pt; background: #eef7f7;
+              border-left: 3pt solid #19afaf; border-radius: 0 4pt 4pt 0; font-size: 10pt; }
 </style>
 ${salida.join('\n')}`;
 
@@ -102,5 +130,6 @@ if (!exe) { console.error('ni Chrome ni Edge; HTML en ' + interim); process.exit
 
 const pdf = resolve(dirname(origen), basename(origen).replace(/\.md$/, '.pdf'));
 const r = spawnSync(exe, ['--headless=new', '--disable-gpu', '--no-pdf-header-footer',
+  '--virtual-time-budget=20000',
   `--print-to-pdf=${pdf}`, 'file:///' + interim.replace(/\\/g, '/')], { stdio: 'inherit' });
 console.log(r.status === 0 ? 'PDF: ' + pdf : 'falló la impresión, HTML en ' + interim);
