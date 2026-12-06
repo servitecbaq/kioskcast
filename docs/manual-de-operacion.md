@@ -360,10 +360,11 @@ salida es desinstalar, y al desinstalar se pierden las preferencias de la app
 (`device_id`, `hub_secret`, `hub_host`, `hub_port`, `kiosk_hold`): la pantalla queda
 desemparejada y hay que volver a registrarla.
 
-**Desde el 2026-11-03 las dos PCs usan el mismo keystore** (`9b16f4c8…`), así que una
-compilada en cualquiera de las dos actualiza con `install -r` a las pantallas de la flota.
-Si una TV lleva todavía una APK firmada con el sello viejo (`ee1334cf…`), ese salto es
-**una vez por aparato** y cuesta un desinstalar/reinstalar.
+**La regla es compilar y repartir siempre con el mismo keystore** (el `debug.keystore`
+de la máquina habitual, o el mismo fichero copiado a todas las que compilen): así una
+APK compilada en cualquiera de ellas actualiza con `install -r` a las pantallas de la
+flota. Si una TV lleva todavía una APK firmada con otra clave, ese salto es **una vez
+por aparato** y cuesta un desinstalar/reinstalar.
 
 Para no perder el emparejamiento en ese salto, el técnico puede restaurar las preferencias:
 

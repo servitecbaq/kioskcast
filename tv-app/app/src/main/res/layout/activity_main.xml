@@ -67,7 +67,7 @@
                 android:layout_width="260dp"
                 android:layout_height="wrap_content"
                 android:inputType="textUri"
-                android:hint="IP del hub (p. ej. 192.168.40.87)"
+                android:hint="IP del hub (p. ej. 192.168.1.87)"
                 android:textColor="@color/ink"
                 android:textColorHint="#8FA3BC"
                 android:textSize="15sp" />

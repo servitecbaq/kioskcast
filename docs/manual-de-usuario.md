@@ -228,7 +228,7 @@ Abra KioskCast en el TV. Verá un panel con una línea de estado:
 Si en cambio aparece `No encontré ningún hub en la red.`, hay dos salidas:
 
 1. Pulse el botón **Buscar hub en la red**. Vuelve a preguntar por la red.
-2. Escriba la IP del PC del hub en la caja «IP del hub (p. ej. 192.168.40.87)» y pulse
+2. Escriba la IP del PC del hub en la caja «IP del hub (p. ej. 192.168.1.87)» y pulse
    **Conectar**. Se usa cuando el TV y el PC están en redes distintas (por ejemplo, uno por
    cable y otro por un Wi‑Fi separado) y la búsqueda por broadcast no llega.
 

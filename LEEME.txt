@@ -12,7 +12,7 @@ Se cambian con las variables KIOSKCAST_PORT y KIOSKCAST_UDP_PORT si hiciera falt
 ---------------------
 El hub, el panel y el agente de Android TV están bajo la GNU General Public License
 versión 3 (texto entero en LICENSE, aviso en NOTICE). Titular: Servitecbaq —
-David Fragozo <servitecbaq@gmail.com>.
+David Fragozo <soporte@servitecbaq.com>.
 
 Enterms prácticos:
  - Cualquiera instala, usa, copia y modifica KioskCast gratis, sin pedir permiso.
@@ -136,7 +136,7 @@ LO COMODO: KioskCast-Setup.exe (doble clic y Siguiente -> Siguiente)
        powershell -NoProfile -ExecutionPolicy Bypass -File installer\build-installer.ps1
 
    Monta el stage FUERA de Google Drive (%LOCALAPPDATA%\kioskcast-build\dist-installer;
-   Drive sincroniza D:\02-Clouds y bloquea los .node y .exe mientras se escriben), baja
+   Drive bloquea los .node y .exe mientras los sincroniza), baja
    un Node LTS portable, instala las dependencias CON ESE Node (better-sqlite3 trae un
    binario para cada ABI: si lo descarga el Node de tu PC, el node.exe del instalador no
    lo carga y el servicio muere con ERR_DLOPEN_FAILED), baja nssm.exe y llama a ISCC.
@@ -289,27 +289,15 @@ La APK de trabajo está en tv-app\dist\ (la última: kioskcast-tv-2.17-debug.apk
 versionName 2.17 / versionCode 21). Requisitos: Android 8.0 (API 26) o superior.
 
 IMPORTANTE — se instala ENCIMA de la anterior, sin desinstalar, y eso exige el
-mismo certificado. Desde el 2026-11-03 las DOS PC firman con el mismo keystore,
-el de la casa:
-
-    9b16f4c80ba547047460eac3cb74816ded11ac32a5584faa19132d107273c6cb
-
-Se consiguió copiando %USERPROFILE%\.android\debug.keystore de una máquina a la
-otra (es solo el fichero; gradlew lo usa sin configurar nada más). Así que una
-APK compilada en cualquiera de las dos actualiza con `install -r` a cualquier
-pantalla de la flota.
-
-Queda un resto del tiempo en que cada PC tenía el suyo: las APKs 2.15 y 2.16 que
-se repartieron desde la segunda PC van firmadas con
-ee1334cfb4a922f0471be9135b564e8d3bdb5650e321284dc8504bc93b25073d,
-y un APK con el sello de la casa NO entra encima de esas. Es un desinstalar por
-aparato y ya: el Apollo (.44) se migró el 2026-11-03; el Sgamer (.40) está pendiente.
-Al desinstalar se pierden las preferencias de la app (device_id, hub_secret,
-hub_host, hub_port, kiosk_hold) y la pantalla queda desconectada, así que o se
-vuelve a emparejar, o se respaldan y se restauran por adb — los comandos están en
-docs\manual-de-operacion.md, apartado 17. Regla para no volver a caer: antes de
-repartir, `apksigner verify --print-certs` sobre el APK y `dumpsys package` sobre
-la TV; si los sellos no cuadran, se desinstala con copia de prefs.
+mismo certificado: una APK firmada con otra clave obliga a desinstalar antes de
+instalar. Al desinstalar se pierden las preferencias de la app (device_id,
+hub_secret, hub_host, hub_port, kiosk_hold) y la pantalla queda desconectada,
+así que o se vuelve a emparejar, o se respaldan y se restauran por adb — los
+comandos están en docs\manual-de-operacion.md, apartado 17. Regla para no
+perder pantallas: compila y reparte siempre desde la misma máquina (o copia el
+mismo %USERPROFILE%\.android\debug.keystore a todas las máquinas que compilen)
+y, antes de repartir, comprueba la firma con `apksigner verify --print-certs`
+sobre el APK; si los sellos no cuadran, se desinstala con copia de prefs.
 
 Para comprobar la firma antes de instalar:
 
@@ -363,20 +351,19 @@ la actualización). Con el JDK 17 y el SDK de Android en el PC:
        set JAVA_HOME=C:\Tools\jdk-17
        gradlew.bat :app:assembleDebug --offline
 
-JAVA_HOME apunta al JDK 17 de cada PC: en la de la casa es C:\Tools\jdk-17; en esta es
-"C:\Program Files\Microsoft\jdk-17.0.21.21-hotspot" (lo resuelve `where java`). Gradle no
-adivina: si la ruta no existe, el build falla con "JAVA_HOME is set to an invalid directory".
+JAVA_HOME apunta al JDK 17 de cada PC (lo resuelve `where java`). Gradle no adivina:
+si la ruta no existe, el build falla con "JAVA_HOME is set to an invalid directory".
 
-`--offline` sólo funciona donde la caché de Gradle ya tiene todo; en la segunda PC falló
-(faltaban androidx.collection:1.2.0 y androidx.annotation:1.3.0) y hubo que quitar la
-bandera para que los bajara. La primera compilada de una máquina nueva va SIN --offline.
+`--offline` sólo funciona donde la caché de Gradle ya tiene todo; si faltan
+dependencias (p. ej. androidx.collection o androidx.annotation), quita la bandera
+para que las baje. La primera compilada de una máquina nueva va SIN --offline.
 
 Sale en tv-app\app\build\outputs\apk\debug\app-debug.apk; cópialo a tv-app\dist\ con el
 nombre kioskcast-tv-<version>-debug.apk. Se guardan las últimas (2.14, 2.16 y 2.17 conviven)
 para poder reinstalar una versión concreta sin recompilar. Firma con el debug.keystore de
-siempre (~\.android\debug.keystore, el que usa gradlew sin configurar nada más): es lo que
-permite instalar encima sin desinstalar, y desde el 2026-11-03 es EL MISMO fichero en las dos
-PC, así que da igual dónde se compile. Si la carpeta de build está bloqueada por Google Drive, detén el daemon
+la máquina (~\.android\debug.keystore, el que usa gradlew sin configurar nada más): es lo
+que permite instalar encima sin desinstalar, así que compila siempre en la misma máquina
+o usa el mismo fichero en todas. Si la carpeta de build está bloqueada por Google Drive, detén el daemon
 (gradlew --stop), quita los atributos de solo lectura de tv-app\app\build y bórrala.
 
 APK RELEASE (la que se reparte a un cliente):
@@ -384,7 +371,7 @@ APK RELEASE (la que se reparte a un cliente):
 
 Sale en tv-app\app\build\outputs\apk\release\app-release.apk; cópiala a tv-app\dist\ como
 kioskcast-tv-<version>-release.apk. Mide 4,6 MB frente a los 5,9 de la debug. build.gradle.kts
-la firma con el MISMO keystore de la casa (alias androiddebugkey, SHA-256 9b16f4c8…), así que
+la firma con el MISMO keystore de debug (alias androiddebugkey), así que
 se instala encima de la debug ya puesta en las TVs sin desinstalar ni perder el pareo. Si ese
 debug.keystore no existe en la máquina, la release sale SIN firmar y Android la rechaza: es a
 propósito, cada quien firma su deriva con su propia clave.

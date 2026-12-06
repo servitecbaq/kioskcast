@@ -3,7 +3,7 @@
   "version": "2.17.0",
   "description": "KioskCast hub: servidor local de cartelería digital (portal, API, WebSockets y descubrimiento UDP).",
   "license": "GPL-3.0-only",
-  "author": "Servitecbaq — David Fragozo <servitecbaq@gmail.com>",
+  "author": "Servitecbaq — David Fragozo <soporte@servitecbaq.com>",
   "repository": {
     "type": "git",
     "url": "https://github.com/servitecbaq/kioskcast.git"

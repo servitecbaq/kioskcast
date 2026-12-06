@@ -67,7 +67,7 @@ el primer arranque y se imprime por consola; identifica al hub frente a las pant
 - Respuesta (JSON por UDP):
 
 ```json
-{ "type": "kioskcast-hub", "name": "HUB-PC", "host": "192.168.40.10",
+{ "type": "kioskcast-hub", "name": "HUB-PC", "host": "192.168.1.40",
   "httpPort": 8421, "wsPath": "/ws", "secret": "64 hex" }
 ```
 
@@ -143,7 +143,7 @@ Comando (todo comando se confirma con ack; sin ack en 30 s el hub registra
 
 ```json
 { "type": "command", "id": "c42", "action": "PLAY_LOOP",
-  "playlist": [ { "name": "oferta.png", "url": "http://192.168.40.10:8421/media/oferta.png",
+  "playlist": [ { "name": "oferta.png", "url": "http://192.168.1.40:8421/media/oferta.png",
                   "hash": "sha256…", "type": "image" } ] }
 ```
 
