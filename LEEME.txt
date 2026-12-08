@@ -150,7 +150,7 @@ LO COMODO: KioskCast-Setup.exe (doble clic y Siguiente -> Siguiente)
    instalador?" sin desempaquetar nada.
    Desde el 2026-12-02 la versión también va DENTRO del .exe (VersionInfoProductVersion y
    VersionInfoVersion en installer.iss), así que Explorer y "Aplicaciones y características" la
-   muestran sin abrir el manifiesto. Sale de hub\package.json (2.20.0 desde el 2026-12-08, alineada
+   muestran sin abrir el manifiesto. Sale de hub\package.json (2.21.0 desde el 2026-12-08, alineada
    con la APK para que un mismo número no signifique dos cosas distintas), así que al cambiar el hub
    se sube ahí la versión ANTES de compilar.
 

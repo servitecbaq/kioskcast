@@ -579,7 +579,7 @@ function renderScreens() {
     card.innerHTML = `
       ${usar ? `<input type="checkbox" ${sel.has(s.id) ? 'checked' : ''} title="Seleccionar para emisión">` : '<span></span>'}
       <div class="info">
-        <div class="name">${esc(s.name)}<span class="dot ${s.online ? 'on' : ''}" title="${s.online ? 'en línea' : 'sin señal'}"></span></div>
+        <div class="name" ${s.ubicacion ? `title="así se anuncia el televisor: «${esc(s.aparato)}»"` : ''}>${esc(s.name)}<span class="dot ${s.online ? 'on' : ''}" title="${s.online ? 'en línea' : 'sin señal'}"></span></div>
         <div class="line">
           <span class="ip"><i data-lucide="network"></i>${esc(s.ip || 'sin IP')}</span>
           <span class="chip gray"><i data-lucide="tv"></i>${esc(s.model || 'Android')}</span>
@@ -644,18 +644,27 @@ function openEnlace() {
     código lo pone el propio TV y caduca a los quince minutos, así que si da error vuelve a mirarlo:
     puede haber cambiado.</div>
     ${lista}
+    <div class="field"><label>Ubicación</label>
+      <input type="text" id="en-loc" maxlength="40" autocomplete="off" spellcheck="false"
+        placeholder="p. ej. Recepción, Mostrador, Vitrina norte">
+    </div>
+    <div class="msub">La ubicación pasa a ser el nombre de la pantalla: así la verás en el panel y
+    en el Registro de eventos. Si la dejas en blanco manda el nombre que se pone el televisor.</div>
     <input class="codigo" id="en-code" inputmode="numeric" autocomplete="off" maxlength="4"
       placeholder="····" style="width:100%">
     <div class="macts"><button class="btn" onclick="closeModal()">Cancelar</button>
     <button class="btn pri" id="en-go"><i data-lucide="link-plus"></i>Enlazar</button></div>`);
   const campo = $('en-code');
+  const ubi = $('en-loc');
   campo.addEventListener('input', () => { campo.value = campo.value.replace(/\D/g, '').slice(0, 4); });
   campo.addEventListener('keydown', (e) => { if (e.key === 'Enter') $('en-go').click(); });
+  ubi.addEventListener('keydown', (e) => { if (e.key === 'Enter') campo.focus(); });
   $('en-go').addEventListener('click', async () => {
     const code = campo.value.trim();
     if (code.length !== 4) return say('el código son 4 dígitos', true);
     const j = await api('/api/enlace', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code }) });
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code, location: ubi.value.trim() }) });
     if (j.ok) {
       closeModal();
       say(`«${j.name}» enlazada: ya es una pantalla del hub`);
@@ -663,7 +672,7 @@ function openEnlace() {
       refreshScreens();
     } else say(failMsg(j), true);
   });
-  setTimeout(() => campo.focus(), 60);
+  setTimeout(() => (ubi.value ? campo : ubi).focus(), 60);
   lucide.createIcons();
 }
 

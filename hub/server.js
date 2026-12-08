@@ -359,6 +359,8 @@ for (const [col, decl] of [
   ['volume', "TEXT DEFAULT ''"],
   ['shot_at', 'INTEGER DEFAULT 0'],
   ['kiosk_hold', 'INTEGER DEFAULT 0'],
+  // La ubicación se escribe al enlazar y, desde entonces, es el nombre de la pantalla.
+  ['location', "TEXT DEFAULT ''"],
 ]) {
   if (!db.prepare(`SELECT 1 FROM pragma_table_info('screens') WHERE name = ?`).get(col)) {
     db.exec(`ALTER TABLE screens ADD COLUMN ${col} ${decl}`);
@@ -381,6 +383,15 @@ const ENLACE_INTENTOS = 8;
 const pendientes = new Map();
 /** token de sesión -> { fallos, desde } — cuarentena para que nadie pruebe los 10.000 códigos */
 const intentosEnlace = new Map();
+
+/**
+ * La ubicación entra escrita por el administrador y sale como nombre de la pantalla: se deja tal
+ * cual salvo los saltos de línea (el panel la pinta en una sola) y 40 caracteres, que es lo que
+ * cabe legible en la tarjeta.
+ */
+function normalizaUbicacion(valor) {
+  return String(valor || '').replace(/[\r\n\t]+/g, ' ').trim().slice(0, 40);
+}
 
 function filasPendientes() {
   const ahora = Date.now();
@@ -507,21 +518,30 @@ function screenRows() {
       inGroup.get(id).push(g.name);
     }
   }
-  return db.prepare('SELECT * FROM screens ORDER BY name, device_id').all().map((r) => ({
-    id: r.device_id,
-    name: r.name || r.device_id,
-    model: r.model,
-    ip: r.ip,
-    online: r.connected === 1,
-    lastSeen: r.last_seen,
-    foregroundApp: r.foreground_app,
-    apps: JSON.parse(r.apps || '[]'),
-    currentHash: r.current_hash,
-    volume: r.volume ? JSON.parse(r.volume) : null,
-    shotAt: r.shot_at || 0,
-    kioskHold: r.kiosk_hold === 1,
-    groups: inGroup.get(r.device_id) || [],
-  }));
+  return db.prepare(`SELECT * FROM screens
+    ORDER BY CASE WHEN location <> '' THEN location ELSE name END, device_id`).all().map((r) => {
+    const ubicacion = normalizaUbicacion(r.location);
+    const aparato = r.name || r.device_id;
+    return {
+      id: r.device_id,
+      // La ubicación manda: es como el administrador llama a la pantalla. Sin ella, el nombre
+      // que se pone el propio TV (suele ser el modelo).
+      name: ubicacion || aparato,
+      aparato,
+      ubicacion,
+      model: r.model,
+      ip: r.ip,
+      online: r.connected === 1,
+      lastSeen: r.last_seen,
+      foregroundApp: r.foreground_app,
+      apps: JSON.parse(r.apps || '[]'),
+      currentHash: r.current_hash,
+      volume: r.volume ? JSON.parse(r.volume) : null,
+      shotAt: r.shot_at || 0,
+      kioskHold: r.kiosk_hold === 1,
+      groups: inGroup.get(r.device_id) || [],
+    };
+  });
 }
 
 function pushScreens() {
@@ -713,7 +733,7 @@ app.get('/api/screens', (req, res) => res.json({
  */
 app.delete('/api/screens/:id', soloAdmin, asyncH(async (req, res) => {
   const id = String(req.params.id);
-  const fila = db.prepare('SELECT name, model FROM screens WHERE device_id = ?').get(id);
+  const fila = db.prepare('SELECT name, model, location FROM screens WHERE device_id = ?').get(id);
   if (!fila) return res.status(404).json({ error: 'esa pantalla no está en el hub' });
   db.prepare('DELETE FROM screens WHERE device_id = ?').run(id);
   db.prepare('DELETE FROM permisos WHERE screen = ?').run(id);
@@ -729,7 +749,7 @@ app.delete('/api/screens/:id', soloAdmin, asyncH(async (req, res) => {
   if (enEspera) { try { enEspera.ws.close(4006, 'enlace cancelado'); } catch {} pendientes.delete(id); }
   const tv = tvs.get(id);
   if (tv) { try { tv.ws.close(4006, 'pantalla eliminada'); } catch {} }
-  addLog(quien(req), `eliminada «${fila.name || id}» — para volver necesitará el código de enlace del TV`);
+  addLog(quien(req), `eliminada «${normalizaUbicacion(fila.location) || fila.name || id}» — para volver necesitará el código de enlace del TV`);
   pushScreens();
   res.json({ ok: true, pendientes: filasPendientes() });
 }));
@@ -764,9 +784,15 @@ app.post('/api/enlace', soloAdmin, (req, res) => {
   }
   pendientes.delete(vivas[0].deviceId);
   intentosEnlace.delete(req.sessionToken);
+  // La ubicación se escribe aquí, de paso, porque es el momento en que quien tiene el hub
+  // delante sabe qué pantalla es cuál. Después el TV seguirá anunciando su nombre de fábrica
+  // en cada hello: la ubicación no se pisa, ésa pasa a ser cómo se llama la pantalla.
+  vivas[0].location = normalizaUbicacion(req.body.location);
   asentarPantalla(vivas[0]);
-  addLog(quien(req), `enlazada «${vivas[0].name}» (${vivas[0].ip})`);
-  res.json({ ok: true, name: vivas[0].name, pendientes: filasPendientes() });
+  const nombre = vivas[0].location || vivas[0].name;
+  addLog(quien(req), `enlazada «${nombre}» (${vivas[0].ip})` +
+    (vivas[0].location ? ` — el aparato se anuncia como «${vivas[0].name}»` : ''));
+  res.json({ ok: true, name: nombre, aparato: vivas[0].name, location: vivas[0].location, pendientes: filasPendientes() });
 });
 
 // Última captura de una pantalla. Sólo si esta cuenta la ve.
@@ -1378,12 +1404,15 @@ function pendienteDeWs(ws) {
 function asentarPantalla(tv) {
   tvs.set(tv.deviceId, tv);
   const now = Date.now();
-  db.prepare(`INSERT INTO screens (device_id, name, model, ip, connected, last_seen, first_seen)
-    VALUES (?, ?, ?, ?, 1, ?, ?)
+  db.prepare(`INSERT INTO screens (device_id, name, model, ip, connected, last_seen, first_seen, location)
+    VALUES (?, ?, ?, ?, 1, ?, ?, ?)
     ON CONFLICT(device_id) DO UPDATE SET name = excluded.name, model = excluded.model,
-      ip = excluded.ip, connected = 1, last_seen = excluded.last_seen`)
-    .run(tv.deviceId, tv.name, tv.model, tv.ip, now, now);
-  addLog('hub', `conectada «${tv.name}» (${tv.ip})`);
+      ip = excluded.ip, connected = 1, last_seen = excluded.last_seen,
+      location = CASE WHEN excluded.location <> '' THEN excluded.location ELSE screens.location END`)
+    .run(tv.deviceId, tv.name, tv.model, tv.ip, now, now, normalizaUbicacion(tv.location));
+  const fila = db.prepare('SELECT location FROM screens WHERE device_id = ?').get(tv.deviceId);
+  tv.location = normalizaUbicacion(fila && fila.location);
+  addLog('hub', `conectada «${tv.location || tv.name}» (${tv.ip})`);
   try { tv.ws.send(JSON.stringify({ type: 'registered', ok: true, heartbeatMs: HEARTBEAT_MS })); } catch {}
   pushScreens();
   pushMediaIndex();   // para que suelte lo que borramos mientras estaba desconectada

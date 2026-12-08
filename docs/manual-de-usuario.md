@@ -235,11 +235,26 @@ debajo el aviso: *Escribe estos cuatro dígitos en el panel del hub, en «Añadi
 En el panel se hace desde **Añadir TV**, el botón que está en la cabecera de **Pantallas**: teclee
 los cuatro dígitos que está mostrando el televisor y pulse **Enlazar**. El diálogo lista las
 pantallas que están esperando en ese momento, con su modelo y los minutos que le quedan al código.
-La vista de Pantallas no tiene ningún recuadro de pendientes —qué pantalla llamó a la puerta y
+Antes del código hay una caja llamada **Ubicación**: ahí se escribe el nombre con el que usted
+quiere llamar a esa pantalla —*Recepción*, *Mostrador*, *Vitrina norte*— y es el nombre que llevará
+a partir de ahora. La vista de Pantallas no tiene ningún recuadro de pendientes —qué pantalla llamó a la puerta y
 cuándo lo cuenta el **Registro de eventos** (capítulo 15)—. Al enlazar, el televisor aparece con su
 tarjeta y su pantalla vuelve a lo que tocara.
 
 ![Diálogo Añadir TV](img/manual-usuario/17-enlace-codigo.png)
+
+- La **ubicación manda sobre el nombre del aparato**. Los televisores se anuncian con el nombre que
+  traen de fábrica (suele ser el modelo, y cuatro aparatos iguales salen con cuatro nombres
+  idénticos); con la ubicación escrita, la tarjeta se llama como usted la bautizó y el nombre de
+  fábrica queda a la vista al pasar el ratón por encima del título.
+- Si deja la caja en blanco, la pantalla se queda con el nombre que se pone el televisor. No hay
+  más sitio para escribirla: se pone al enlazar.
+- La ubicación no se pierde cuando el TV se reconecta: el aparato vuelve a mandar su nombre de
+  fábrica en cada aviso, pero ése ya no pisa el nombre que usted escribió.
+- Se usa en todos lados: en la tarjeta, en los grupos, en las listas de emisión y en el
+  **Registro de eventos**, que a partir del alta habla de la pantalla por su ubicación.
+
+![Tarjeta con la ubicación por delante](img/manual-usuario/18-tarjeta-ubicacion.png)
 
 - El número lo inventa el propio televisor y **caduca a los 15 minutos**. Si nadie lo escribe,
   sale otro solo, sin tocar el TV: si le da error, vuelva a mirar la pantalla porque el código
