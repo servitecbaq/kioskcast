@@ -52,6 +52,8 @@ class HubWsClient(
         fun volume(): JSONObject
         /** Si el hub tiene el kiosco sujetado (pantalla retenida hasta soltarlo). */
         fun kioskHold(): Boolean
+        /** Si el bucle está en pausa: el mismo botón ⏸ sirve para reanudar. */
+        fun paused(): Boolean
         /**
          * Lista de huellas que hoy existen en el hub. Cambia con cada subida y cada borrado,
          * y al conectar: es lo que permite a la pantalla tirar de su caché el vídeo que el
@@ -141,6 +143,7 @@ class HubWsClient(
         .put("currentHash", events.currentHash() ?: JSONObject.NULL)
         .put("volume", events.volume())
         .put("kioskHold", events.kioskHold())
+        .put("paused", events.paused())
 
     private suspend fun loop() {
         while (!closedByUs) {

@@ -125,12 +125,18 @@ socket con **4006**: al siguiente anuncio la pantalla será desconocida y pedir�
 Con `pairing` la APK limpia el contador de intentos y calla el aviso de «hub perdido»: el hub está
 ahí, lo que falta es el enlace.
 
-Heartbeat (cada 30 s; actualiza `foreground_app`, `current_hash`, `volume` y `last_seen`):
+Heartbeat (cada 30 s; actualiza `foreground_app`, `current_hash`, `volume`, `kiosk_hold`,
+`paused` y `last_seen`):
 
 ```json
 { "type": "heartbeat", "foregroundApp": "com.servitecbaq.kioskcast", "currentHash": "a3f9…",
-  "volume": { "level": 8, "max": 15, "muted": false } }
+  "volume": { "level": 8, "max": 15, "muted": false }, "kioskHold": false, "paused": true }
 ```
+
+`paused` es lo que convierte el **⏸** del panel en un interruptor: el hub pinta el botón en el lado
+en que está la pantalla (▶ ámbar si está congelada) y el mismo comando reanuda. Una APK anterior no
+manda el campo y la columna se queda en `0`: el hub no puede saber si está congelada, así que da por
+hecho que no lo está.
 
 `state` es exactamente el mismo mensaje, pero lo manda la APK **justo después de cada ack**
 (así el panel ve al instante la pieza nueva, el volumen resultante o el hecho de que un
@@ -178,7 +184,7 @@ responde 400 y nunca llega a la pantalla):
 |---|---|---|
 | `PLAY_LOOP` | `playlist: [{name,url,hash,type}]` | descarga/verifica por hash y arranca el bucle |
 | `STOP` | — | detiene el bucle y vuelve al panel de configuración |
-| `PAUSE` | — | pausa/reanuda el bucle en curso |
+| `PAUSE` | — | congela el bucle en curso y, si ya estaba congelado, lo reanuda (el TV responde con su `state` y el `paused` nuevo) |
 | `RELOAD_AGENT` | — | reinicia el servicio WebSocket de la APK |
 | `LIST_APPS` | — | responde `apps` con las lanzables del TV |
 | `LAUNCH_APP` | `pkg` (`com.vendor.app`) | lanza esa app con `getLaunchIntentForPackage` + `NEW_TASK` |

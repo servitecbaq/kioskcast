@@ -315,6 +315,7 @@ db.exec(`
     volume TEXT DEFAULT '',
     shot_at INTEGER DEFAULT 0,
     kiosk_hold INTEGER DEFAULT 0,
+    paused INTEGER DEFAULT 0,
     first_seen INTEGER
   );
   CREATE TABLE IF NOT EXISTS media (
@@ -361,6 +362,9 @@ for (const [col, decl] of [
   ['kiosk_hold', 'INTEGER DEFAULT 0'],
   // La ubicación se escribe al enlazar y, desde entonces, es el nombre de la pantalla.
   ['location', "TEXT DEFAULT ''"],
+  // El ⏸ es un interruptor: sin saber si ya está en pausa el panel no puede anunciar qué hace
+  // el siguiente pulsado, y una pantalla con la APK vieja simplemente no lo manda.
+  ['paused', 'INTEGER DEFAULT 0'],
 ]) {
   if (!db.prepare(`SELECT 1 FROM pragma_table_info('screens') WHERE name = ?`).get(col)) {
     db.exec(`ALTER TABLE screens ADD COLUMN ${col} ${decl}`);
@@ -539,6 +543,7 @@ function screenRows() {
       volume: r.volume ? JSON.parse(r.volume) : null,
       shotAt: r.shot_at || 0,
       kioskHold: r.kiosk_hold === 1,
+      paused: r.paused === 1,
       groups: inGroup.get(r.device_id) || [],
     };
   });
@@ -1514,6 +1519,11 @@ wss.on('connection', (ws, req) => {
         // (sin permiso de superposición), el botón tiene que reflejar la realidad.
         if (typeof m.kioskHold === 'boolean') {
           db.prepare('UPDATE screens SET kiosk_hold = ? WHERE device_id = ?').run(m.kioskHold ? 1 : 0, tv.deviceId);
+        }
+        // La pausa también la manda siempre el TV (una APK vieja no la manda y se queda en 0,
+        // que es la única lectura honesta: no sabemos si está congelada).
+        if (typeof m.paused === 'boolean') {
+          db.prepare('UPDATE screens SET paused = ? WHERE device_id = ?').run(m.paused ? 1 : 0, tv.deviceId);
         }
         // «state» es el heartbeat que manda el TV justo después de un comando de control:
         // el panel lo espera, así que solo este empuja la lista.

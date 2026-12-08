@@ -78,7 +78,10 @@ class LoopPlayer(context: Context) {
     // no entregaba un sólo cuadro y tampoco daba error).
     private var player = crearReproductor()
     private var job: Job? = null
-    private var paused = false
+    // El panel necesita saber si ya está en pausa para que el mismo botón reanude: sin esto el
+    // ⏸ era de una sola dirección y la emisión no volvía hasta parar y re-emitir.
+    var paused = false
+        private set
     @Volatile private var anim: AnimatedImageDrawable? = null
 
     // Salida visible: la pone la Activity y se va con ella. `piece` es lo que decidió el

@@ -387,6 +387,8 @@ class AgentService : Service(), HubWsClient.Events {
 
     override fun kioskHold(): Boolean = kioscoSujetado
 
+    override fun paused(): Boolean = loop.paused
+
     /** `http://host:puerto` del hub al que estamos conectados: la dirección que SÍ vemos. */
     private fun httpBase(): String =
         connectedHost?.let { "http://$it:${prefs.hubPort}" } ?: ""
@@ -451,9 +453,20 @@ class AgentService : Service(), HubWsClient.Events {
             true to null
         }
         is HubWsClient.Command.Pause -> {
-            loop.pause()
-            showStatus("En pausa.")
-            true to null
+            // El mismo botón va y viene: si ya está congelado, reanuda. Antes sólo pausaba y la
+            // emisión no volvía hasta parar y re-emitir desde el panel.
+            if (!loop.isLooping()) {
+                showStatus("No hay ninguna emisión que pausar.")
+                false to "sin emisión en curso"
+            } else if (loop.paused) {
+                loop.resume()
+                showStatus("Emisión reanudada.")
+                true to null
+            } else {
+                loop.pause()
+                showStatus("En pausa.")
+                true to null
+            }
         }
         is HubWsClient.Command.ReloadAgent -> {
             // se ackea antes de soltar el canal: el re-arranque espera un segundo

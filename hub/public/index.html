@@ -592,7 +592,7 @@ function renderScreens() {
       </div>
       ${usar ? `<div class="acts">
         <button class="sq go" data-act="emitir" title="Emitir la lista seleccionada" ${s.online ? '' : 'disabled'}><i data-lucide="play"></i></button>
-        <button class="sq" data-act="pause" title="Pausar / reanudar" ${s.online ? '' : 'disabled'}><i data-lucide="pause"></i></button>
+        <button class="sq ${s.paused ? 'activo' : ''}" data-act="pause" title="${s.paused ? 'Reanudar la pieza en curso' : 'Pausar la pieza en curso'}" ${s.online ? '' : 'disabled'}><i data-lucide="${s.paused ? 'play' : 'pause'}"></i></button>
         <button class="sq red" data-act="stop" title="Parar el bucle y volver al ajuste" ${s.online ? '' : 'disabled'}><i data-lucide="square"></i></button>
         <button class="sq ${s.kioskHold ? 'activo' : ''}" data-act="hold" title="${s.kioskHold ? 'Soltar el TV: dejar de retener la pantalla' : 'Sujetar el kiosco: que la pantalla sea nuestra hasta soltarla'}" ${s.online ? '' : 'disabled'}><i data-lucide="${s.kioskHold ? 'lock' : 'unlock'}"></i></button>
         <button class="sq" data-act="vdown" title="Bajar el volumen" ${s.online ? '' : 'disabled'}><i data-lucide="volume-1"></i></button>
@@ -623,7 +623,11 @@ function renderScreens() {
       else if (act === 'vdown') body.op = 'down';
       else if (act === 'mute') body.op = (s.volume && s.volume.muted) ? 'unmute' : 'mute';
       const j = await cmd(s.id, body);
-      if (j.ok) say(`${body.op ? 'volumen · ' + body.op : body.on !== undefined ? (body.on ? 'kiosco sujetado' : 'kiosco soltado') : body.action} enviado a «${s.name}»`);
+      // El ⏸ dice hacia dónde fue el pulsado, no el nombre del comando: si la pantalla estaba en
+      // pausa, este la reanuda.
+      if (j.ok) say(body.action === 'PAUSE'
+        ? `${s.paused ? 'reanudar' : 'pausar'} la pieza en «${s.name}»`
+        : `${body.op ? 'volumen · ' + body.op : body.on !== undefined ? (body.on ? 'kiosco sujetado' : 'kiosco soltado') : body.action} enviado a «${s.name}»`);
       else say(failMsg(j), true);
     }));
     box.appendChild(card);
@@ -962,7 +966,7 @@ function renderGroups() {
         <td>${online}/${g.members.length} en línea · ${esc(g.members.map(screenLabel).join(', '))}</td>
         <td style="text-align:right; white-space:nowrap">
           <button class="btn sm" data-emit="${g.id}"><i data-lucide="play"></i>Emitir</button>
-          <button class="btn sm" data-cmd="${g.id}" data-action="PAUSE" title="Pausar el grupo"><i data-lucide="pause"></i>Pausa</button>
+          <button class="btn sm" data-cmd="${g.id}" data-action="PAUSE" title="Pausar o reanudar cada pantalla del grupo, según esté cada una"><i data-lucide="pause"></i>Pausa</button>
           <button class="btn sm" data-cmd="${g.id}" data-action="STOP" title="Parar el grupo"><i data-lucide="square"></i>Parar</button>
           ${esAdmin() ? `<button class="iconbtn" data-edit="${g.id}" title="Editar grupo"><i data-lucide="pencil"></i></button>
           <button class="iconbtn" data-del="${g.id}" title="Eliminar grupo"><i data-lucide="trash-2"></i></button>` : ''}

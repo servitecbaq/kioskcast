@@ -402,7 +402,10 @@ TV avisa con `No se pudo descargar ninguna pieza de la emisión.` y el hub lo an
 Registro.
 
 Para **parar** una emisión: el botón **■** (cuadrado rojo) de la tarjeta, o **Emitir** con
-otra cosa encima. Pausar con **⏸** deja la imagen congelada, no la quita.
+otra cosa encima. Pausar con **⏸** deja la imagen congelada, no la quita, y el mismo botón la
+reanuda: al pausar, el **⏸** se convierte en un **▶ ámbar** que significa «esta pantalla está
+congelada, este pulsado la suelta». Con una APK anterior a la 2.22 el botón solo pausaba, y
+había que parar y re-emitir para recuperar la imagen.
 
 [[page]]
 
@@ -414,8 +417,8 @@ Cada tarjeta de la sección Pantallas tiene su fila de botones a la derecha.
 
 | Botón | Qué hace |
 |---|---|
-| **▶** | Emitir en esa pantalla (abre el diálogo del capítulo 11). |
-| **⏸** | Pausar o reanudar la pieza en curso. |
+| **▶** (verde) | Emitir en esa pantalla (abre el diálogo del capítulo 11). |
+| **⏸** / **▶** (ámbar) | Pausar la pieza en curso. Cuando la pantalla ya está congelada el botón se ve ámbar con un ▶, y ese pulsado la reanuda. |
 | **■** | Parar el bucle. El TV vuelve a su app normal. **No suelta el bloqueo de kiosco.** |
 | **candado** | Sujetar el kiosco: el TV se queda pegado a KioskCast, aunque alguien pulse Inicio. Se vuelve a pulsar para soltarlo. |
 | **altavoz − / silencio / +** | Bajar, silenciar o subir el volumen del contenido en ese TV. |
