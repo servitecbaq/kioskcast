@@ -454,7 +454,9 @@ aparatos de la instalación. Por eso el anuncio no vuelve a colarlo: la pantalla
 reconoce como nueva, y sin el código que ella misma pone en pantalla no entra.
 
 Al eliminarla, si el TV estaba encendido se le corta la conexión y en un par de segundos se le
-vuelve a llenar la pantalla de un código de cuatro dígitos (capítulo 7.1). Para devolverlo al hub
+vuelve a llenar la pantalla de un código de cuatro dígitos (capítulo 7.1). Si estaba emitiendo, la
+emisión se corta en ese momento y la pantalla se libera: la ventana del kiosco va por encima de
+todo, así que mientras siguiera sonando taparía justamente el código que hay que leer. Para devolverlo al hub
 se hace igual que con uno recién instalado: **Añadir TV**, teclear el código, **Enlazar**. Y si no
 lo enlaza nadie, ese televisor no recibe ninguna emisión, aunque siga encendido y con la
 contraseña buena.

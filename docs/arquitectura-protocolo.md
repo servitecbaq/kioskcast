@@ -123,7 +123,9 @@ válido se cierra con **4006**, y eliminar una pantalla (`DELETE /api/screens/:i
 socket con **4006**: al siguiente anuncio la pantalla será desconocida y pedirá código otra vez.
 
 Con `pairing` la APK limpia el contador de intentos y calla el aviso de «hub perdido»: el hub está
-ahí, lo que falta es el enlace.
+ahí, lo que falta es el enlace. Y suelta la pantalla: para el bucle, quita `kiosk_hold` y retira la
+ventana superpuesta, porque esa emisión ya no tiene dueño y su ventana —`TYPE_APPLICATION_OVERLAY`,
+por encima de cualquier Activity— dejaría sin ver el código que hay que escribir en el panel.
 
 Heartbeat (cada 30 s; actualiza `foreground_app`, `current_hash`, `volume`, `kiosk_hold`,
 `paused` y `last_seen`):

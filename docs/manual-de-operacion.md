@@ -1,6 +1,6 @@
 # KioskCast — Manual de funcionamiento
 
-Versión de referencia: hub **2.22.0** · APK de las pantallas **2.22** (versionCode 24).
+Versión de referencia: hub **2.23.0** · APK de las pantallas **2.23** (versionCode 25).
 Escrito el 2026-11-03 sobre lo que hace el código, no sobre lo que debería hacer.
 Para volver a sacar el PDF tras tocar este archivo: `node docs/hacer-pdf.mjs docs/manual-de-operacion.md`.
 
@@ -406,6 +406,7 @@ adb shell dumpsys package com.servitecbaq.kioskcast | grep version
 | **2.19** | Eliminar un TV del hub es **borrarlo**: al volver a abrir la app se anuncia como una pantalla nueva y no manda nada hasta que en el panel se escriban los cuatro dígitos que él muestra (caducan a los 15 min y salen solos). |
 | **2.20** | El código de enlace **aguanta los 15 minutos enteros**. Antes, a los 30 s el propio TV mandaba su señal de vida, el hub la leía como un hello inválido y lo cortaba; el TV volvía con un número nuevo y el que usted estaba leyendo ya no existía («ninguna pantalla espera con ese código»). En Pantallas ya no hay recuadro de pendientes: eso lo cuenta el Registro. |
 | **2.21** | Al enlazar se puede escribir una **ubicación** (*Recepción*, *Vitrina norte*) y la **chincheta** de la tarjeta la cambia después sin dar de baja el TV (`PATCH /api/screens/:id`). La ubicación es el nombre de la pantalla en la tarjeta, en los grupos y en el Registro; el nombre de fábrica del TV queda en el aviso al pasar el ratón y ya no pisa la ubicación en cada hello. Sin ubicación, manda el nombre del aparato. |
+| **2.23** | **Borrar un televisor deja ver su código.** Al eliminar la pantalla el TV volvía a pedir enlace, pero si estaba emitiendo seguía haciéndolo por encima: la ventana del kiosco tapa la pantalla donde va el código, así que nadie veía los cuatro dígitos y la pantalla no volvía al hub. En cuanto el hub anuncia que hay que volver a enlazar, el TV corta la emisión, suelta el candado del kiosco y baja la superposición; entonces el código se lee. Vive en la APK (versionCode 25): con una APK anterior el borrado sigue dejando el código tapado. 
 | **2.22** | El **⏸ reanuda**. Antes era de una sola dirección: congelaba la imagen y no había modo de soltarla desde el panel, había que parar y re-emitir. Ahora el hub guarda el estado de pausa que manda el TV (`paused` en el heartbeat) y el botón se ve **ámbar con un ▶** mientras la pantalla está congelada, de modo que el mismo pulsado la suelta. Si no hay emisión, el ⏸ no hace nada y queda anotado en el Registro. Necesita la APK 2.22: con una anterior el hub no sabe si está en pausa y el botón sigue pausando a secas. |
 
 ## 19. Autoarranque y por qué el candado manda

@@ -364,13 +364,17 @@ class AgentService : Service(), HubWsClient.Events {
         lastPairing = codigo
         cuentaSinHub?.cancel()
         cuentaSinHub = null
+        // El hub ya no nos tiene apuntados: lo que estuviera sonando quedó sin dueño, y su ventana
+        // superpuesta va por encima de la Activity, o sea por encima del código. Borrar un TV a
+        // media emisión lo dejaba fuera de alcance — nadie veía el número que hay que escribir.
+        sueltaLaPantalla()
         showPanel(false)
-        showAviso(null)
         showStatus("Conectado a ${connectedHost ?: "hub"}. Esperando enlace.")
         ui?.pairing(codigo)
         // El código sirve de poco si lo está tapando otra app: quien lo escribe está delante
-        // del televisor y necesita verlo.
-        ui?.bringToFront()
+        // del televisor y necesita verlo. Si la Activity se cerró no hay `ui`, y hay que
+        // levantarla desde el servicio; al volver, takeUi() reenvía el código guardado.
+        ui?.bringToFront() ?: startFromService()
     }
 
     override fun onEnlazada() {
@@ -862,15 +866,24 @@ class AgentService : Service(), HubWsClient.Events {
             cuentaSinHub = null
             if (!loop.isLooping() && overlay == null && !kioscoSujetado) return@launch
             Log.w(TAG, "sin hub desde ${(SIN_HUB_LIBERA_MS / 1000) / 60} min y la pantalla seguía nuestra: se libera")
-            loop.stop()
-            kioscoSujetado = false
-            prefs.kioscoSujetado = false
-            vigilante?.cancel()
-            vigilante = null
-            showAviso(null)
-            hideOverlay()
+            sueltaLaPantalla()
             if (appAlFrente() == packageName) showPanel(true) else bringToFront()
         }
+    }
+
+    /**
+     * Deja de ocupar la pantalla: apaga el bucle, quita el candado del kiosco, tumba la
+     * superposición y cierra el vigilante. Sin el candado, el vigilante no vuelve a pedir la
+     * ventana, así que lo que se ve a partir de aquí es lo que el TV quiera enseñar.
+     */
+    private fun sueltaLaPantalla() {
+        loop.stop()
+        kioscoSujetado = false
+        prefs.kioscoSujetado = false
+        vigilante?.cancel()
+        vigilante = null
+        showAviso(null)
+        hideOverlay()
     }
 
     private fun launchForeground() {
