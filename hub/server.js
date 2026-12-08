@@ -1493,11 +1493,14 @@ wss.on('connection', (ws, req) => {
           if (!antes) addLog('hub', `«${datos.name}» (${datos.ip}) pide enlace: hay que escribir su código en el panel`);
           try { ws.send(JSON.stringify({ type: 'pairing', ok: true, code, caducaEn: ENLACE_MS })); } catch {}
           pushScreens();
-        } else if ((m.type === 'heartbeat' || m.type === 'state') && pendienteDeWs(ws)) {
-          // Una pantalla pendiente también manda su heartbeat cada 30 s. Antes caía en el 4002 de
-          // abajo: el socket se cortaba, el TV reconectaba y el pendiente renacía con otro número,
-          // así que el código que se estaba leyendo en la pantalla moría antes de llegar a
-          // teclearse. Es señal de vida, no un hello: se anota y se deja la puerta como estaba.
+        } else if ((m.type === 'heartbeat' || m.type === 'state' || m.type === 'playback' || m.type === 'ack') && pendienteDeWs(ws)) {
+          // Una pantalla pendiente también manda su heartbeat cada 30 s, y puede mandar el aviso
+          // de una pieza que no pintó o el ack de un comando que llegó tarde. Antes caía en el
+          // 4002 de abajo: el socket se cortaba, el TV reconectaba y el pendiente renacía con
+          // otro número, así que el código que se estaba leyendo en la pantalla moría antes de
+          // llegar a teclearse —y con él, la pantalla se quedaba secuestrada en un bucle de
+          // reconexiones de un segundo. Es señal de vida, no un hello: se anota y se deja la
+          // puerta como estaba.
           pendienteDeWs(ws).lastSeen = Date.now();
         } else {
           try { ws.close(4002, 'hello inválido'); } catch {}

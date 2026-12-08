@@ -127,6 +127,21 @@ ahí, lo que falta es el enlace. Y suelta la pantalla: para el bucle, quita `kio
 ventana superpuesta, porque esa emisión ya no tiene dueño y su ventana —`TYPE_APPLICATION_OVERLAY`,
 por encima de cualquier Activity— dejaría sin ver el código que hay que escribir en el panel.
 
+Dos detallecitos hacen que esto funcione, y los dos se midieron en un Apollo con la 2.23:
+
+- Los eventos del canal (`pairing`, `registered`, `media_index`, la apertura del socket) se entregan
+  **en el hilo principal**. OkHttp llama a sus callbacks en el hilo del lector, y ExoPlayer y
+  WindowManager rechazan las llamadas desde otro hilo: el corte se quedaba a medias —dejando el
+  candado del kiosco puesto— y la excepción se llevaba el socket puesto, con lo que el TV reconectaba
+  una vez por segundo y el código caducaba antes de que nadie lo leyera.
+- Una pantalla pendiente también manda `playback` (el aviso de una pieza que no pintó) y `ack` (un
+  comando que llegó justo antes del borrado). El hub los acepta sin devolverla a la lista de
+  desconocidas; si los tomara por `hello` inválido cortaría con 4002 y se montaría el mismo bucle.
+
+Y cuando el hub cierra con **4006** —«te borré»— la APK no espera a la reconexión siguiente ni a los
+50 minutos sin contacto: libera emisión, candado y superposición en ese instante, que es lo que
+devuelve el mando al televisor.
+
 Heartbeat (cada 30 s; actualiza `foreground_app`, `current_hash`, `volume`, `kiosk_hold`,
 `paused` y `last_seen`):
 

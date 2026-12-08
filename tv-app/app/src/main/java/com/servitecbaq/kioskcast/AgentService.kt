@@ -383,6 +383,18 @@ class AgentService : Service(), HubWsClient.Events {
         ui?.pairing(null)
     }
 
+    /**
+     * El hub nos borró de su lista (o nos devolvió a pendiente): ya nadie manda sobre esta
+     * pantalla, así que se libera en el mismo instante del cierre, sin esperar a la reconexión ni
+     * a los 50 minutos. Es lo que devuelve el mando al TV cuando alguien quita la pantalla a
+     * media emisión.
+     */
+    override fun onRevoked() {
+        Log.i(TAG, "el hub dejó de mandarnos: se libera la pantalla")
+        sueltaLaPantalla()
+        showStatus("El hub borró esta pantalla; esperando un nuevo enlace.")
+    }
+
     override fun foregroundApp(): String = appAlFrente()
 
     override fun currentHash(): String? = loop.currentHash
@@ -877,13 +889,16 @@ class AgentService : Service(), HubWsClient.Events {
      * ventana, así que lo que se ve a partir de aquí es lo que el TV quiera enseñar.
      */
     private fun sueltaLaPantalla() {
-        loop.stop()
+        // Cada paso va aparte: si el reproductor o la ventana ya estaban a medio desmontar, la
+        // excepción no puede dejar atrás el candado del kiosco ni el vigilante —eso es justo lo
+        // que deja el TV sin respuesta al mando.
+        runCatching { loop.stop() }
         kioscoSujetado = false
         prefs.kioscoSujetado = false
         vigilante?.cancel()
         vigilante = null
-        showAviso(null)
-        hideOverlay()
+        runCatching { showAviso(null) }
+        runCatching { hideOverlay() }
     }
 
     private fun launchForeground() {

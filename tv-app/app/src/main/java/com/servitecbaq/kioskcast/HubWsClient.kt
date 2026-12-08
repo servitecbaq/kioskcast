@@ -67,6 +67,12 @@ class HubWsClient(
         fun onPairing(codigo: String, caducaEnMs: Long) {}
         /** Ya somos una pantalla del hub: se quita la pantalla de enlace. */
         fun onEnlazada() {}
+        /**
+         * El hub nos cerró la puerta con 4006: nos borró de su lista o nos devolvió a pendiente.
+         * Es distinto de un corte de red —aquí sí sabemos que nadie nos manda nada— y la pantalla
+         * tiene que quedar libre en el acto, con el mando de nuevo en la mano.
+         */
+        fun onRevoked() {}
     }
 
     sealed class Command {
@@ -184,7 +190,11 @@ class HubWsClient(
                     .put("name", deviceName)
                     .put("pairCode", codigo)
                     .toString())
-                events.onConnected()
+                // El hilo de OkHttp no es el del reproductor ni el de las vistas: entregar aquí
+                // mismo los eventos hacía que el agente tocara ExoPlayer o WindowManager desde
+                // el hilo equivocado, la llamada se cortaba a mitad y el socket moría con ella.
+                // Todo lo que enseña algo o suelta la pantalla va al hilo principal.
+                scope.launch { events.onConnected() }
                 heartbeatJob = scope.launch {
                     while (true) {
                         delay(30_000)
@@ -212,6 +222,7 @@ class HubWsClient(
                 // red, es la puerta de enlace cerrándose — hay que reconectar enseguida y con un
                 // código nuevo (por eso se tira el que había), no esperar el backoff acumulada.
                 if (code == 4006 || code == 4007) codigo = ""
+                if (code == 4006) scope.launch { events.onRevoked() }
                 if (closedByUs || code == 4006 || code == 4007) failures = 0 else failures++
                 if (cont.isActive) cont.resume(failures)
             }
@@ -229,14 +240,15 @@ class HubWsClient(
         if (tipo == "registered") {
             enlazada = true
             failures = 0
-            events.onEnlazada()
+            scope.launch { events.onEnlazada() }
             return
         }
         if (tipo == "pairing") {
             enlazada = false
             failures = 0
             codigo = m.optString("code").ifEmpty { codigo }
-            events.onPairing(codigo, m.optLong("caducaEn", 15 * 60_000L))
+            val ms = m.optLong("caducaEn", 15 * 60_000L)
+            scope.launch { events.onPairing(codigo, ms) }
             return
         }
         if (tipo == "media_index") {
@@ -246,7 +258,7 @@ class HubWsClient(
                 val h = arr.optString(i)
                 if (h.isNotEmpty()) hashes.add(h)
             }
-            events.onMediaIndex(hashes)
+            scope.launch { events.onMediaIndex(hashes) }
             return
         }
         if (m.optString("type") != "command") return

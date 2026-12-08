@@ -154,7 +154,7 @@ LO COMODO: KioskCast-Setup.exe (doble clic y Siguiente -> Siguiente)
    con node.exe y nssm.exe sigue fuera del repo (lo ignora .gitignore).
    Desde el 2026-12-02 la versión también va DENTRO del .exe (VersionInfoProductVersion y
    VersionInfoVersion en installer.iss), así que Explorer y "Aplicaciones y características" la
-   muestran sin abrir el manifiesto. Sale de hub\package.json (2.23.0 desde el 2026-12-08, alineada
+   muestran sin abrir el manifiesto. Sale de hub\package.json (2.24.0 desde el 2026-12-08, alineada
    con la APK para que un mismo número no signifique dos cosas distintas), así que al cambiar el hub
    se sube ahí la versión ANTES de compilar.
 
@@ -289,8 +289,16 @@ Actualizar el hub: para el servicio, reemplaza los archivos de la carpeta hub
 
 3) INSTALAR LA APK EN LA TV / CAJA ANDROID
 ------------------------------------------
-La APK de trabajo está en tv-app\dist\ (la última: kioskcast-tv-2.23-release.apk,
-versionName 2.23 / versionCode 25). Requisitos: Android 8.0 (API 26) o superior.
+La APK de trabajo está en tv-app\dist\ (la última: kioskcast-tv-2.24-release.apk,
+versionName 2.24 / versionCode 26). Requisitos: Android 8.0 (API 26) o superior.
+
+REGLA DEL HILO en HubWsClient: los callbacks de OkHttp (onOpen, onMessage, onClosed) corren en
+el hilo del lector, no en el del reemplazo ni en el de las vistas. Todo evento que enseña algo o
+suelta la pantalla va entregado con `scope.launch` (Dispatchers.Main). La 2.23 llamó a
+loop.stop() y hideOverlay() desde el hilo de red: ExoPlayer y WindowManager cortan la llamada, la
+excepción se la come OkHttp, el socket muere con ella y el TV entra en un bucle de una conexión
+por segundo —el código de enlace nacía y moría antes de que nadie lo leyera. Medido en el Apollo:
+544 filas «pide enlace» en diez minutos.
 
 IMPORTANTE — se instala ENCIMA de la anterior, sin desinstalar, y eso exige el
 mismo certificado: una APK firmada con otra clave obliga a desinstalar antes de
