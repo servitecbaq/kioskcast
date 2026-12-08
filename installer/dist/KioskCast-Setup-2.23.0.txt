@@ -1,0 +1,10 @@
+﻿KioskCast — instalador del hub
+  generado  : 2026-12-08 12:58:07
+  archivo    : KioskCast-Setup-2.23.0.exe
+  sha256     : D2E53F8335A1C82455D6DC6DA7F222CF319943FF4A3AC7024DE2D7749CB6D7E9
+  tamaño     : 27622132 bytes
+  versión    : 2.23.0   (la que declara installer.iss; viene de hub\package.json)
+  commit     : bc4bb98
+  servicio   : KioskCastHub  http 8421 / udp 8422
+  hub\server.js del stage: con el aviso de playback (build unificado, 2026-11-02 en adelante)
+  node       : v22.23.5 (ABI 127)
