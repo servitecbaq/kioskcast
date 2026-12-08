@@ -148,6 +148,10 @@ LO COMODO: KioskCast-Setup.exe (doble clic y Siguiente -> Siguiente)
    git empaquetado, sha256, tamaño, nombre del servicio y puertos, el Node incluido, y si el
    server.js del stage lleva ya el aviso de playback. Sirve para responder "¿qué hub trae este
    instalador?" sin desempaquetar nada.
+   Desde el 2026-12-08 la entrega también queda versionada dentro del repo: installer\dist\
+   KioskCast-Setup-<versión>.exe con su manifiesto .txt, igual que las APK en tv-app\dist.
+   Ahí va el .exe firmado para que quien clone tenga el instalador sin compilarlo; el stage
+   con node.exe y nssm.exe sigue fuera del repo (lo ignora .gitignore).
    Desde el 2026-12-02 la versión también va DENTRO del .exe (VersionInfoProductVersion y
    VersionInfoVersion en installer.iss), así que Explorer y "Aplicaciones y características" la
    muestran sin abrir el manifiesto. Sale de hub\package.json (2.22.0 desde el 2026-12-08, alineada

@@ -16,7 +16,9 @@ media/
 hub/public/media/
 hub/bin/
 
-# Salida del instalador: stage, node.exe, nssm.exe y el .exe de ~26 MB.
+# Salida del instalador: el stage con node.exe y nssm.exe, y el .exe tal como lo escribe ISCC.
+# La entrega SÍ se versiona, en installer/dist/, con la versión en el nombre
+# (KioskCast-Setup-2.22.0.exe) y su manifiesto .txt al lado, igual que las APK en tv-app/dist/.
 dist-installer/
 installer/output/
 runtime/
