@@ -180,15 +180,6 @@
 
   /* ---------- vacíos ---------- */
   .empty { text-align:center; padding:56px 20px; color:var(--muted); }
-  .enlace { border:1px solid rgba(241,196,15,.45); border-radius:12px; padding:12px 14px; margin-bottom:16px;
-    background:rgba(241,196,15,.07); }
-  .enlace h4 { font-family:var(--f-display); font-size:15px; font-weight:800; margin:0 0 4px; }
-  .enlace p { color:var(--muted); font-size:12.5px; margin:0 0 10px; max-width:78ch; }
-  .enlace .fila { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
-  .enlace .fila + .fila { margin-top:7px; }
-  .enlace .n { font-weight:700; }
-  .enlace .q { color:var(--muted); font-size:12px; }
-  .enlace .spacer { flex:1; }
   .codigo { font-family:var(--f-display); font-size:44px; font-weight:800; letter-spacing:14px;
     text-align:center; margin:6px 0 2px; }
   .empty img { width:150px; opacity:.55; margin-bottom:14px; }
@@ -304,7 +295,6 @@
     <p class="subhead">Cada TV se anuncia solo cuando arranca la app, pero no entra en el hub hasta que
       escribas el código que él tiene en pantalla. Selecciona pantallas con su casilla o manda órdenes
       directas con sus botones.</p>
-    <div class="enlace" id="enlace" hidden></div>
     <div class="grid" id="screens"></div>
   </section>
 
@@ -567,14 +557,13 @@ function renderScreens() {
   const online = screens.filter((s) => s.online).length;
   $('tvcnt').textContent = screens.length ? `${online} en línea de ${screens.length}` : '';
   $('btn-emitir-sel').disabled = !sel.size;
-  renderPendientes();
   if (!screens.length) {
     const empty = document.createElement('div');
     empty.className = 'empty';
     empty.innerHTML = `<img src="img/nobody-home_znfu.svg" alt=""><h3>Ninguna pantalla enlazada todavía</h3>
-      <p>En el TV, abre KioskCast: se anuncia en la red y te avisamos aquí arriba con su código.
-      Escríbelo en «Añadir TV» y la pantalla quedará dentro del hub. Si no llega nada, revisa que el TV
-      y el hub estén en la misma red.</p>`;
+      <p>En el TV, abre KioskCast: se anuncia en la red y saca en pantalla un código de cuatro dígitos.
+      Escríbelo en «Añadir TV» y la pantalla quedará dentro del hub. Si no sale, revisa que el TV
+      y el hub estén en la misma red; el Registro de eventos dice si el hub llegó a verla.</p>`;
     box.appendChild(empty);
     lucide.createIcons();
     return;
@@ -642,36 +631,14 @@ function renderScreens() {
 
 /* ---------------- enlace de pantallas nuevas ---------------- */
 
-/**
- * Aviso encima de las tarjetas: hay una TV llamando a la puerta. Sólo se ve si hay pendientes,
- * y nunca se enseña el código — ésa es justo la prueba de que alguien está delante del aparato.
- */
-function renderPendientes() {
-  const caja = $('enlace');
-  caja.innerHTML = '';
-  caja.hidden = !esAdmin() || !pendientes.length;
-  if (caja.hidden) return;
-  caja.innerHTML = `<h4>${pendientes.length} ${pendientes.length === 1 ? 'pantalla esperando' : 'pantallas esperando'} enlace</h4>
-    <p>Están conectadas al hub, pero todavía no forman parte de él. Mira su pantalla, coge el código
-    de cuatro dígitos y escríbelo aquí. Si nadie lo escribe, caduca en quince minutos y el TV saca otro solo.</p>
-    ${pendientes.map((p) => `<div class="fila">
-      <span class="n">${esc(p.name || p.device_id)}</span>
-      <span class="chip gray"><i data-lucide="tv"></i>${esc(p.model || 'Android')}</span>
-      <span class="q">${esc(p.ip || 'sin IP')}</span>
-      <span class="q">esperando ${haceCuanto(p.desde)} · código válido ${p.minutos} min</span>
-      <span class="spacer"></span>
-      <button class="btn sm" data-enlazar><i data-lucide="key-round"></i>Escribir código</button>
-    </div>`).join('')}`;
-  caja.querySelectorAll('[data-enlazar]').forEach((x) => x.addEventListener('click', () => openEnlace()));
-  lucide.createIcons();
-}
-
 function openEnlace() {
+  // Sin aviso permanente en la vista: quién está llamando a la puerta se ve en el Registro de
+  // eventos, y aquí solo hace falta la lista para saber a quién se le está escribiendo.
   const lista = pendientes.length
     ? `<div class="msub">Esperando ahora mismo: ${pendientes.map((p) =>
         `<b>${esc(p.name || p.device_id)}</b> (${esc(p.model || 'Android')}, ${p.minutos} min)`).join(', ')}</div>`
     : `<div class="msub">Ninguna pantalla está esperando ahora mismo. Abre KioskCast en el TV: sale
-       un código en su pantalla y aquí aparece el aviso en cuanto el hub lo vea.</div>`;
+       un código en su pantalla y el Registro de eventos queda una línea en cuanto el hub la vea.</div>`;
   openModal(`<h2>Añadir TV al hub</h2>
     <div class="msub">Escribe los cuatro dígitos que está mostrando la pantalla del televisor. El
     código lo pone el propio TV y caduca a los quince minutos, así que si da error vuelve a mirarlo:
@@ -693,7 +660,6 @@ function openEnlace() {
       closeModal();
       say(`«${j.name}» enlazada: ya es una pantalla del hub`);
       pendientes = j.pendientes || [];
-      renderPendientes();
       refreshScreens();
     } else say(failMsg(j), true);
   });

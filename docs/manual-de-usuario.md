@@ -232,15 +232,14 @@ Abra KioskCast en el TV. Verá un panel con una línea de estado:
 Ese «esperando enlace» llena la pantalla del TV de un número de cuatro dígitos en grande, con
 debajo el aviso: *Escribe estos cuatro dígitos en el panel del hub, en «Añadir TV»*.
 
-En el panel, dentro de **Pantallas**, sale mientras tanto un recuadro amarillo arriba del todo:
-«1 pantalla esperando enlace», con el nombre y el modelo del televisor y los minutos que le
-quedan al código. Pulse **Escribir código** —o el botón **Añadir TV** de la cabecera—, teclee los
-cuatro dígitos que está mostrando el TV y **Enlazar**. El televisor aparece en el panel y su
-pantalla vuelve a lo que tocara.
+En el panel se hace desde **Añadir TV**, el botón que está en la cabecera de **Pantallas**: teclee
+los cuatro dígitos que está mostrando el televisor y pulse **Enlazar**. El diálogo lista las
+pantallas que están esperando en ese momento, con su modelo y los minutos que le quedan al código.
+La vista de Pantallas no tiene ningún recuadro de pendientes —qué pantalla llamó a la puerta y
+cuándo lo cuenta el **Registro de eventos** (capítulo 15)—. Al enlazar, el televisor aparece con su
+tarjeta y su pantalla vuelve a lo que tocara.
 
-![Pantalla esperando enlace](img/manual-usuario/16-enlace-pendiente.png)
-
-![Diálogo Escribir código](img/manual-usuario/17-enlace-codigo.png)
+![Diálogo Añadir TV](img/manual-usuario/17-enlace-codigo.png)
 
 - El número lo inventa el propio televisor y **caduca a los 15 minutos**. Si nadie lo escribe,
   sale otro solo, sin tocar el TV: si le da error, vuelva a mirar la pantalla porque el código
@@ -545,7 +544,7 @@ quitarlas a mano después de desinstalar.
 **«Código mal» o «ninguna pantalla espera con ese código» al enlazar.**
 
 El número de la pantalla cambia cada 15 minutos. Vaya al TV, lea el que está mostrando ahora y
-vuelva a teclearlo. Si el recuadro amarillo del panel ya no lista ese televisor, reinicie la app
+vuelva a teclearlo. Si el diálogo **Añadir TV** ya no lista ese televisor, reinicie la app
 del TV: volverá a anunciarse con un código nuevo en un par de segundos.
 
 **Suena pero no se ve nada / se ve el menú del TV detrás.**
