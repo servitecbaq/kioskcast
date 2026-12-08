@@ -754,6 +754,27 @@ app.delete('/api/screens/:id', soloAdmin, asyncH(async (req, res) => {
   res.json({ ok: true, pendientes: filasPendientes() });
 }));
 
+/**
+ * Bautizar una pantalla que ya está dentro. La ubicación es el nombre que se ve en la tarjeta,
+ * en los grupos y en el Registro; vaciarla devuelve el mando al nombre que se pone el propio TV.
+ * Se puede cambiar sin dar de baja el televisor, que es lo que no exige volver a leer su código.
+ */
+app.patch('/api/screens/:id', soloAdmin, asyncH(async (req, res) => {
+  const id = String(req.params.id);
+  const fila = db.prepare('SELECT name, location FROM screens WHERE device_id = ?').get(id);
+  if (!fila) return res.status(404).json({ error: 'esa pantalla no está en el hub' });
+  const antes = normalizaUbicacion(fila.location);
+  const ahora = normalizaUbicacion(req.body?.location);
+  if (ahora === antes) return res.json({ ok: true, name: ahora || fila.name, location: ahora, aparato: fila.name });
+  db.prepare('UPDATE screens SET location = ? WHERE device_id = ?').run(ahora, id);
+  const tv = tvs.get(id);
+  if (tv) tv.location = ahora;
+  addLog(quien(req), `«${antes || fila.name}» pasa a llamarse «${ahora || fila.name}»` +
+    (ahora ? '' : ' — otra vez por el nombre del aparato'));
+  pushScreens();
+  res.json({ ok: true, name: ahora || fila.name, location: ahora, aparato: fila.name });
+}));
+
 /** Las pantallas que están llamando a la puerta con un código puesto en pantalla. */
 app.get('/api/enlace', soloAdmin, (req, res) => res.json({ pendientes: filasPendientes() }));
 

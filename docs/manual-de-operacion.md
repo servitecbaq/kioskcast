@@ -405,7 +405,7 @@ adb shell dumpsys package com.servitecbaq.kioskcast | grep version
 | **2.17** | El canal con el hub **ya no se rinde** (antes, cuatro fallos en ~7 s dejaban el kiosco ciego durante horas) y, tras **3 minutos** sin contacto, libera la pantalla. |
 | **2.19** | Eliminar un TV del hub es **borrarlo**: al volver a abrir la app se anuncia como una pantalla nueva y no manda nada hasta que en el panel se escriban los cuatro dígitos que él muestra (caducan a los 15 min y salen solos). |
 | **2.20** | El código de enlace **aguanta los 15 minutos enteros**. Antes, a los 30 s el propio TV mandaba su señal de vida, el hub la leía como un hello inválido y lo cortaba; el TV volvía con un número nuevo y el que usted estaba leyendo ya no existía («ninguna pantalla espera con ese código»). En Pantallas ya no hay recuadro de pendientes: eso lo cuenta el Registro. |
-| **2.21** | Al enlazar se puede escribir una **ubicación** (*Recepción*, *Vitrina norte*). Pasa a ser el nombre de la pantalla en la tarjeta, en los grupos y en el Registro; el nombre de fábrica del TV queda en el aviso al pasar el ratón y ya no pisa la ubicación en cada hello. Sin ubicación, manda el nombre del aparato. |
+| **2.21** | Al enlazar se puede escribir una **ubicación** (*Recepción*, *Vitrina norte*) y la **chincheta** de la tarjeta la cambia después sin dar de baja el TV (`PATCH /api/screens/:id`). La ubicación es el nombre de la pantalla en la tarjeta, en los grupos y en el Registro; el nombre de fábrica del TV queda en el aviso al pasar el ratón y ya no pisa la ubicación en cada hello. Sin ubicación, manda el nombre del aparato. |
 
 ## 19. Autoarranque y por qué el candado manda
 

@@ -247,14 +247,19 @@ tarjeta y su pantalla vuelve a lo que tocara.
   traen de fábrica (suele ser el modelo, y cuatro aparatos iguales salen con cuatro nombres
   idénticos); con la ubicación escrita, la tarjeta se llama como usted la bautizó y el nombre de
   fábrica queda a la vista al pasar el ratón por encima del título.
-- Si deja la caja en blanco, la pantalla se queda con el nombre que se pone el televisor. No hay
-  más sitio para escribirla: se pone al enlazar.
+- Si deja la caja en blanco, la pantalla se queda con el nombre que se pone el televisor. Y si se
+  equivoca o mañana muda el mostrador de sitio, la **chincheta** de la tarjeta la cambia usted
+  cuando quiera, sin dar de baja el TV ni volver a leer su código (capítulo 12).
 - La ubicación no se pierde cuando el TV se reconecta: el aparato vuelve a mandar su nombre de
   fábrica en cada aviso, pero ése ya no pisa el nombre que usted escribió.
 - Se usa en todos lados: en la tarjeta, en los grupos, en las listas de emisión y en el
   **Registro de eventos**, que a partir del alta habla de la pantalla por su ubicación.
 
 ![Tarjeta con la ubicación por delante](img/manual-usuario/18-tarjeta-ubicacion.png)
+
+Y se cambia cuando quiera con la **chincheta** de la tarjeta, sin dar de baja el televisor:
+
+![Chincheta: cambiar la ubicación](img/manual-usuario/19-ubicacion-tarjeta.png)
 
 - El número lo inventa el propio televisor y **caduca a los 15 minutos**. Si nadie lo escribe,
   sale otro solo, sin tocar el TV: si le da error, vuelva a mirar la pantalla porque el código
@@ -417,12 +422,14 @@ Cada tarjeta de la sección Pantallas tiene su fila de botones a la derecha.
 | **cámara** | Pedirle una foto de lo que está pintando ahora mismo (capítulo 13). |
 | **rejilla** | Ver las apps instaladas en el TV y abrir una. |
 | **recargar** | Reiniciar el agente del TV. Se usa cuando algo se ha quedado colgado. |
+| **chincheta** | Cambiar la ubicación de la pantalla, o sea su nombre. Solo la ve el administrador; se explica en el capítulo 7.1. |
 | **papelera** | Eliminar ese TV del hub. Solo lo ve el administrador; se explica abajo. |
 
 Las tarjetas también dicen, en sus etiquetas, la IP del TV, el modelo, a qué grupos
 pertenece, qué app tiene delante, su volumen y la huella de la pieza que está sonando. El
 punto verde del título significa que está en línea; rojo, que el hub no tiene noticias
-suyas.
+suyas. Al pasar el ratón por el título, si la pantalla tiene ubicación escrita, el aviso dice
+cómo se anuncia el televisor.
 
 ![Apps instaladas en un TV](img/manual-usuario/05-apps.png)
 

@@ -601,6 +601,7 @@ function renderScreens() {
         <button class="sq" data-act="snap" title="Ver qué está mostrando" ${s.online ? '' : 'disabled'}><i data-lucide="camera"></i></button>
         <button class="sq" data-act="apps" title="Apps instaladas: abrir una en el TV" ${s.online ? '' : 'disabled'}><i data-lucide="layout-grid"></i></button>
         <button class="sq" data-act="agent" title="Recargar el agente del TV" ${s.online ? '' : 'disabled'}><i data-lucide="refresh-cw"></i></button>
+        ${esAdmin() ? `<button class="sq" data-act="ubicacion" title="Bautizar la pantalla: el nombre que usted le pone, por encima del que se pone el TV"><i data-lucide="map-pin"></i></button>` : ''}
         ${esAdmin() ? `<button class="sq red" data-act="eliminar" title="Eliminar del hub: para volver necesitará el código de enlace"><i data-lucide="trash-2"></i></button>` : ''}
       </div>` : ''}`;
     const cb = card.querySelector('input');
@@ -612,6 +613,7 @@ function renderScreens() {
     card.querySelectorAll('[data-act]').forEach((b) => b.addEventListener('click', async () => {
       const act = b.dataset.act;
       if (act === 'emitir') return openBroadcast([s.id], `Emitir en «${s.name}»`);
+      if (act === 'ubicacion') return openUbicacion(s);
       if (act === 'eliminar') return openEliminar(s);
       if (act === 'apps') return openApps(s);
       if (act === 'snap') return requestSnap(s);
@@ -673,6 +675,34 @@ function openEnlace() {
     } else say(failMsg(j), true);
   });
   setTimeout(() => (ubi.value ? campo : ubi).focus(), 60);
+  lucide.createIcons();
+}
+
+function openUbicacion(s) {
+  openModal(`<h2>Ubicación de «${esc(s.name)}»</h2>
+    <div class="msub">Es el nombre con el que esta pantalla aparece en el panel, en los grupos y
+    en el Registro de eventos. El televisor se anuncia como «${esc(s.aparato || s.name)}»; con la
+    ubicación escrita, ése queda solo en el aviso al pasar el ratón.</div>
+    <div class="field"><label>Ubicación</label>
+      <input type="text" id="ub-loc" maxlength="40" autocomplete="off" spellcheck="false"
+        value="${esc(s.ubicacion || '')}" placeholder="p. ej. Recepción, Mostrador, Vitrina norte">
+    </div>
+    <div class="msub">Si la vacía, la pantalla vuelve a llevar el nombre del televisor.</div>
+    <div class="macts"><button class="btn" onclick="closeModal()">Cancelar</button>
+    <button class="btn pri" id="ub-go"><i data-lucide="map-pin"></i>Guardar</button></div>`);
+  const campo = $('ub-loc');
+  campo.addEventListener('keydown', (e) => { if (e.key === 'Enter') $('ub-go').click(); });
+  $('ub-go').addEventListener('click', async () => {
+    const j = await api('/api/screens/' + encodeURIComponent(s.id), {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ location: campo.value.trim() }) });
+    closeModal();
+    if (j.ok) {
+      say(`la pantalla pasa a llamarse «${j.name}»`);
+      refreshScreens();
+    } else say(failMsg(j), true);
+  });
+  setTimeout(() => campo.focus(), 60);
   lucide.createIcons();
 }
 
