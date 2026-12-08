@@ -170,7 +170,11 @@ class HubWsClient(
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 ws = webSocket
                 failures = 0
-                if (!enlazada) codigo = nuevoCodigo()
+                // El número se saca una sola vez y se conserva entre reconexiones: si cada
+                // intento de conectar sacara uno nuevo, el administrador estaría leyendo un
+                // código en la pantalla que dejó de existir hace diez segundos. Sólo lo
+                // cambiamos cuando el hub nos dice que ése ya no vale (4006/4007).
+                if (!enlazada && codigo.isEmpty()) codigo = nuevoCodigo()
                 webSocket.send(JSONObject()
                     .put("type", "hello")
                     .put("deviceId", deviceId)
@@ -202,8 +206,9 @@ class HubWsClient(
                 ws = null
                 enlazada = false
                 // 4006/4007: el hub nos quitó de su lista o caducó el código. No es un fallo de
-                // red, es la puerta de enlace cerrándose — hay que reconectar enseguida con un
-                // código nuevo, no esperar el backoff acumulada.
+                // red, es la puerta de enlace cerrándose — hay que reconectar enseguida y con un
+                // código nuevo (por eso se tira el que había), no esperar el backoff acumulada.
+                if (code == 4006 || code == 4007) codigo = ""
                 if (closedByUs || code == 4006 || code == 4007) failures = 0 else failures++
                 if (cont.isActive) cont.resume(failures)
             }

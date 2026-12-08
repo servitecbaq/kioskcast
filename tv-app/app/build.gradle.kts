@@ -11,8 +11,8 @@ android {
         applicationId = "com.servitecbaq.kioskcast"
         minSdk = 26
         targetSdk = 34
-        versionCode = 22
-        versionName = "2.19"
+        versionCode = 23
+        versionName = "2.20"
     }
 
     // Firma con el debug.keystore de la máquina, el mismo que firma las builds de debug.

@@ -150,7 +150,7 @@ LO COMODO: KioskCast-Setup.exe (doble clic y Siguiente -> Siguiente)
    instalador?" sin desempaquetar nada.
    Desde el 2026-12-02 la versión también va DENTRO del .exe (VersionInfoProductVersion y
    VersionInfoVersion en installer.iss), así que Explorer y "Aplicaciones y características" la
-   muestran sin abrir el manifiesto. Sale de hub\package.json (2.19.0 desde el 2026-12-08, alineada
+   muestran sin abrir el manifiesto. Sale de hub\package.json (2.20.0 desde el 2026-12-08, alineada
    con la APK para que un mismo número no signifique dos cosas distintas), así que al cambiar el hub
    se sube ahí la versión ANTES de compilar.
 
@@ -285,8 +285,8 @@ Actualizar el hub: para el servicio, reemplaza los archivos de la carpeta hub
 
 3) INSTALAR LA APK EN LA TV / CAJA ANDROID
 ------------------------------------------
-La APK de trabajo está en tv-app\dist\ (la última: kioskcast-tv-2.19-release.apk,
-versionName 2.19 / versionCode 22). Requisitos: Android 8.0 (API 26) o superior.
+La APK de trabajo está en tv-app\dist\ (la última: kioskcast-tv-2.20-release.apk,
+versionName 2.20 / versionCode 23). Requisitos: Android 8.0 (API 26) o superior.
 
 IMPORTANTE — se instala ENCIMA de la anterior, sin desinstalar, y eso exige el
 mismo certificado: una APK firmada con otra clave obliga a desinstalar antes de

@@ -1365,6 +1365,12 @@ function tvOf(ws) {
   return null;
 }
 
+/** Lo mismo para las que están pendientes de enlace: el socket es suyo aunque aún no tenga fila. */
+function pendienteDeWs(ws) {
+  for (const p of pendientes.values()) if (p.ws === ws) return p;
+  return null;
+}
+
 /**
  * Un TV ya conocido ocupa su socket: fila en `screens`, alta en `tvs` y `registered`. Lo usa el
  * `hello` del reconectar y el enlace que acaba de aprobar el administrador.
@@ -1432,6 +1438,12 @@ wss.on('connection', (ws, req) => {
           if (!antes) addLog('hub', `«${datos.name}» (${datos.ip}) pide enlace: hay que escribir su código en el panel`);
           try { ws.send(JSON.stringify({ type: 'pairing', ok: true, code, caducaEn: ENLACE_MS })); } catch {}
           pushScreens();
+        } else if ((m.type === 'heartbeat' || m.type === 'state') && pendienteDeWs(ws)) {
+          // Una pantalla pendiente también manda su heartbeat cada 30 s. Antes caía en el 4002 de
+          // abajo: el socket se cortaba, el TV reconectaba y el pendiente renacía con otro número,
+          // así que el código que se estaba leyendo en la pantalla moría antes de llegar a
+          // teclearse. Es señal de vida, no un hello: se anota y se deja la puerta como estaba.
+          pendienteDeWs(ws).lastSeen = Date.now();
         } else {
           try { ws.close(4002, 'hello inválido'); } catch {}
         }
