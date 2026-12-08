@@ -59,8 +59,14 @@ class AgentService : Service(), HubWsClient.Events {
         fun panel(visible: Boolean)
         /** Aviso discreto en la esquina de la pantalla; null lo quita. */
         fun warn(text: String?)
-        /** El código que hay que escribir en el panel; null cuando ya estamos enlazados. */
-        fun pairing(codigo: String?)
+        /**
+         * El código que hay que escribir en el panel; null cuando ya estamos enlazados.
+         * `grande` dice si el hub lo eligió alguien delante del TV en este arranque (botón
+         * «Buscar hub» o IP escrita a mano): sólo entonces el código ocupa la pantalla entera.
+         * Si la app conectó sola con el hub guardado, el número va dentro del panel de ajuste,
+         * porque puede ser el hub de otro segmento y lo que hace falta poder tocar es la IP.
+         */
+        fun pairing(codigo: String?, grande: Boolean)
         fun bringToFront()
         fun inForeground(): Boolean
         /** Foto JPEG de lo que pinta el kiosco: {base64, error}. */
@@ -111,6 +117,8 @@ class AgentService : Service(), HubWsClient.Events {
     /** Código de enlace que el hub nos tiene apuntado; null si ya somos pantalla del hub. */
     var lastPairing: String? = null
         private set
+    /** Si el hub de esta conexión lo eligió alguien a mano (o con el botón) en este arranque. */
+    private var hubElegidoAqui = false
 
     override fun onCreate() {
         super.onCreate()
@@ -163,7 +171,7 @@ class AgentService : Service(), HubWsClient.Events {
         target.status(lastStatus)
         target.panel(lastPanel)
         target.warn(lastWarn)
-        target.pairing(lastPairing)
+        target.pairing(lastPairing, hubElegidoAqui)
     }
 
     fun dropUi(target: Ui) {
@@ -258,6 +266,7 @@ class AgentService : Service(), HubWsClient.Events {
     // ---------------------------------------------------------------- conexión
 
     private suspend fun arranque() {
+        hubElegidoAqui = false
         val guardado = prefs.hubHost
         if (guardado.isNotEmpty()) {
             showStatus("Probando «$guardado»…")
@@ -297,6 +306,7 @@ class AgentService : Service(), HubWsClient.Events {
         showStatus("Buscando hub en la red…")
         val hub = Discovery.broadcast()
         if (hub != null) {
+            hubElegidoAqui = true
             prefs.save(hub)
             showStatus("Hub encontrado en ${hub.host}.")
             conectar(hub)
@@ -317,6 +327,7 @@ class AgentService : Service(), HubWsClient.Events {
         val hub = Discovery.unicast(host)
             ?: if (prefs.hubSecret.isNotEmpty() && prefs.hubHost == host) Hub("hub", host, puerto, prefs.hubSecret) else null
         if (hub != null) {
+            hubElegidoAqui = true
             prefs.save(hub)
             conectar(hub)
         } else {
@@ -368,9 +379,17 @@ class AgentService : Service(), HubWsClient.Events {
         // superpuesta va por encima de la Activity, o sea por encima del código. Borrar un TV a
         // media emisión lo dejaba fuera de alcance — nadie veía el número que hay que escribir.
         sueltaLaPantalla()
-        showPanel(false)
-        showStatus("Conectado a ${connectedHost ?: "hub"}. Esperando enlace.")
-        ui?.pairing(codigo)
+        // Con el hub elegido a mano delante del TV, el código es lo único que hace falta y va a
+        // pantalla entera. Con el hub que la app encontró sola puede ser el equivocado —el
+        // servidor está en otro segmento—, y tapar el botón «Buscar hub» y el campo de la IP con
+        // un número deja a quien está delante del TV sin manera de corregirlo.
+        showPanel(!hubElegidoAqui)
+        showStatus(
+            if (hubElegidoAqui) "Conectado a ${connectedHost ?: "hub"}. Esperando enlace."
+            else "Conectado a ${connectedHost ?: "hub"}, que la app encontró sola.\n" +
+                "Si el hub de verdad está en otra red, escribe su IP o pulsa «Buscar hub en la red»."
+        )
+        ui?.pairing(codigo, hubElegidoAqui)
         // El código sirve de poco si lo está tapando otra app: quien lo escribe está delante
         // del televisor y necesita verlo. Si la Activity se cerró no hay `ui`, y hay que
         // levantarla desde el servicio; al volver, takeUi() reenvía el código guardado.
@@ -380,7 +399,7 @@ class AgentService : Service(), HubWsClient.Events {
     override fun onEnlazada() {
         if (lastPairing == null) return
         lastPairing = null
-        ui?.pairing(null)
+        ui?.pairing(null, false)
     }
 
     /**

@@ -56,6 +56,37 @@
             android:paddingBottom="18dp"
             android:maxWidth="560dp" />
 
+        <!-- El código cuando el hub lo encontró la app sola: dentro del panel, no encima. Si el
+             servidor está en otro segmento, lo que hay que poder tocar es el campo de la IP y el
+             botón «Buscar hub»; un número a pantalla entera les taparía los dos. -->
+        <LinearLayout
+            android:id="@+id/pairing_inline"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:gravity="center"
+            android:paddingBottom="18dp"
+            android:visibility="gone">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Código de enlace"
+                android:textColor="#8FA3BC"
+                android:textSize="14sp" />
+
+            <TextView
+                android:id="@+id/pairing_code_inline"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:layout_marginBottom="6dp"
+                android:textColor="@color/aqua2"
+                android:textSize="64sp"
+                android:textStyle="bold"
+                android:letterSpacing="0.25" />
+        </LinearLayout>
+
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"

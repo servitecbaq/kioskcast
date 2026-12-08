@@ -46,6 +46,8 @@ class MainActivity : Activity() {
     private lateinit var aviso: TextView
     private lateinit var enlace: View
     private lateinit var enlaceCodigo: TextView
+    private lateinit var enlaceInline: View
+    private lateinit var enlaceCodigoInline: TextView
     private val prefs by lazy { Prefs(this) }
 
     private companion object {
@@ -68,6 +70,8 @@ class MainActivity : Activity() {
         aviso = findViewById(R.id.warn_badge)
         enlace = findViewById(R.id.pairing_panel)
         enlaceCodigo = findViewById(R.id.pairing_code)
+        enlaceInline = findViewById(R.id.pairing_inline)
+        enlaceCodigoInline = findViewById(R.id.pairing_code_inline)
 
         findViewById<Button>(R.id.btn_buscar).setOnClickListener { agent?.redescubrir() }
         findViewById<Button>(R.id.btn_conectar).setOnClickListener {
@@ -189,7 +193,7 @@ class MainActivity : Activity() {
 
         override fun warn(text: String?) = showAviso(text)
 
-        override fun pairing(codigo: String?) = showEnlace(codigo)
+        override fun pairing(codigo: String?, grande: Boolean) = showEnlace(codigo, grande)
 
         override fun bringToFront() = bringSelfToFront()
 
@@ -281,15 +285,23 @@ class MainActivity : Activity() {
     }
 
     /**
-     * La pantalla de enlace tapa el kiosco entero: mientras el hub no nos enroló no hay nada
-     * que ver en la pantalla más que el código.
+     * El código de enlace. Grande y solo cuando el hub lo eligió alguien delante del TV; chico y
+     * dentro del panel cuando la app conectó sola con el que tenía guardado, porque puede ser el
+     * hub de otro segmento y entonces lo que hace falta a mano es el campo de la IP y el botón.
      */
-    private fun showEnlace(codigo: String?) {
+    private fun showEnlace(codigo: String?, grande: Boolean) {
         runOnUiThread {
-            if (codigo == null) enlace.visibility = View.GONE
-            else {
+            if (codigo == null) {
+                enlace.visibility = View.GONE
+                enlaceInline.visibility = View.GONE
+            } else if (grande) {
                 enlaceCodigo.text = codigo
+                enlaceInline.visibility = View.GONE
                 enlace.visibility = View.VISIBLE
+            } else {
+                enlaceCodigoInline.text = codigo
+                enlace.visibility = View.GONE
+                enlaceInline.visibility = View.VISIBLE
             }
         }
     }

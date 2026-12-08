@@ -114,7 +114,8 @@ Si no la tiene, **no registra nada**: deja la pantalla en la lista de pendientes
 { "type": "pairing", "ok": true, "code": "4821", "caducaEn": 900000 }
 ```
 
-El socket se queda abierto y el TV tapa su pantalla con el número en grande. Nadie entra en el hub
+El socket se queda abierto y el TV muestra el número en grande (a partir de la 2.25, solo después de
+que un humano haya elegido el hub —véase más adelante—). Nadie entra en el hub
 por tener el secreto y la IP: hace falta que el administrador escriba ese código en el panel
 (`POST /api/enlace`), y ésa es la prueba de que alguien está delante del televisor. A los 15 minutos
 sin código el hub cierra con **4007**; la APK no lo cuenta como fallo de red — reconecta enseguida,
@@ -141,6 +142,17 @@ Dos detallecitos hacen que esto funcione, y los dos se midieron en un Apollo con
 Y cuando el hub cierra con **4006** —«te borré»— la APK no espera a la reconexión siguiente ni a los
 50 minutos sin contacto: libera emisión, candado y superposición en ese instante, que es lo que
 devuelve el mando al televisor.
+
+Dónde se ve ese número depende de quién eligió el hub (regla de la 2.25). `AgentService` guarda
+`hubElegidoAqui`, que se pone a `false` en cada arranque y a `true` únicamente cuando la búsqueda por
+red o la IP escrita a mano dan con un servidor; el flag viaja como segundo argumento de
+`Ui.pairing(codigo, grande)`. Con `grande = false` —la app conectó sola con el servidor que tenía
+guardado— el panel de ajuste queda visible y el código se pinta dentro, en `pairing_code_inline`, por
+encima del campo de la IP y del botón **Buscar hub en la red**: si el hub de verdad está en otro
+segmento, ese número es del servidor equivocado y lo único útil es poder reescribir la IP. Con
+`grande = true` el código llena la pantalla, que ya no tapa nada porque el hub correcto está elegido.
+Cada descubrimiento explícito crea un cliente nuevo, así que el hub manda un código nuevo: el que se
+lee a pantalla entera es siempre el del servidor al que se acaba de apuntar el TV.
 
 Heartbeat (cada 30 s; actualiza `foreground_app`, `current_hash`, `volume`, `kiosk_hold`,
 `paused` y `last_seen`):

@@ -1,6 +1,6 @@
 {
   "name": "kioskcast-hub",
-  "version": "2.24.0",
+  "version": "2.25.0",
   "description": "KioskCast hub: servidor local de cartelería digital (portal, API, WebSockets y descubrimiento UDP).",
   "license": "GPL-3.0-only",
   "author": "Servitecbaq — David Fragozo <soporte@servitecbaq.com>",

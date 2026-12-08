@@ -1,7 +1,7 @@
 # KioskCast — Manual de uso
 
-Manual para quien enciende, monta y emite. Escrito el 2026-12-02 sobre el hub **2.19.0**
-y la app de las pantallas **2.19**.
+Manual para quien enciende, monta y emite. Escrito el 2026-12-02 sobre el hub **2.25.0**
+y la app de las pantallas **2.25**, y actualizado con lo que cambió después del 2.19.
 
 No hace falta saber programar ni tocar ningún ajuste raro. Si algo del texto no coincide
 con lo que ve su pantalla, mire primero la versión: se lee abajo a la izquierda del panel
@@ -220,17 +220,36 @@ en el montaje, no el cliente.
 
 Abra KioskCast en el TV. Verá un panel con una línea de estado:
 
-- `Buscando hub…` — está preguntando en la red, sin que usted toque nada.
-- `Hub encontrado en 192.168.1.40.` — ya lo tiene.
-- `Conectado a 192.168.1.40. Esperando enlace.` — el TV ya ve al hub, pero todavía no forma
-  parte de él. Es lo normal la primera vez.
+- `Probando «192.168.1.40»…` — recuerda un servidor de antes y lo comprueba; si no responde, lo
+  olvida y pregunta a la red.
+- `No encontré ningún hub en la red. Pulsa «Buscar hub en la red» o escribe su IP.` — la pregunta
+  automática no dio con nadie (el hub está apagado, o está en otro segmento).
+- `Buscando hub en la red…` y luego `Hub encontrado en 192.168.1.40.` — cuando es usted el que ha
+  pulsado el botón.
+- `Conectado a 192.168.1.40, que la app encontró sola. Si el hub de verdad está en otra red,
+  escribe su IP o pulsa «Buscar hub en la red».` — el TV ya ve a un hub, pero lo encontró él, sin
+  que usted lo eligiera: puede ser un servidor recordado o cualquier hub del mismo segmento. Aquí
+  el código sale **dentro del panel**, no a pantalla entera (7.1).
+- `Conectado a 192.168.1.40. Esperando enlace.` — ése ya es el hub que usted eligió con el botón o
+  con la IP, y el código está a pantalla entera. Falta escribirlo en el panel.
+- `Conectado a 192.168.1.40. Esperando emisión.` — la pantalla ya forma parte del hub.
 
 ![TV conectado](img/manual-usuario/connected_0xor.svg)
 
 ## 7.1 El código de enlace
 
-Ese «esperando enlace» llena la pantalla del TV de un número de cuatro dígitos en grande, con
-debajo el aviso: *Escribe estos cuatro dígitos en el panel del hub, en «Añadir TV»*.
+Cuando el televisor está esperando enlace, ese número de cuatro dígitos es lo que hay que escribir en
+el panel del hub. En grande sale con el aviso debajo: *Escribe estos cuatro dígitos en el panel del
+hub, en «Añadir TV»*.
+
+El número **a pantalla entera** sale después de que usted haya encontrado el hub —con el botón
+**Buscar hub en la red** o escribiendo su IP en el campo **Conectar**—. Mientras el TV haya conectado
+solo —con el servidor que recordaba, o con el primero que encontró en su red—, el código se ve
+**dentro del panel de ajuste**, debajo del aviso y por encima del campo de la IP, sin tapar el botón:
+si el hub está en otra red, ese número es del servidor equivocado y lo que hace falta a mano es poder
+escribir la IP buena. En cuanto la busque o la escriba, el código del hub correcto pasa a llenar la
+pantalla, y cambia: el que se ve a pantalla entera es siempre el del servidor al que acaba de apuntar
+el televisor.
 
 En el panel se hace desde **Añadir TV**, el botón que está en la cabecera de **Pantallas**: teclee
 los cuatro dígitos que está mostrando el televisor y pulse **Enlazar**. El diálogo lista las
@@ -453,8 +472,10 @@ arranca la app, y para eso solo necesita la contraseña de la casa — la misma 
 aparatos de la instalación. Por eso el anuncio no vuelve a colarlo: la pantalla eliminada se
 reconoce como nueva, y sin el código que ella misma pone en pantalla no entra.
 
-Al eliminarla, si el TV estaba encendido se le corta la conexión y en un par de segundos se le
-vuelve a llenar la pantalla de un código de cuatro dígitos (capítulo 7.1). Si estaba emitiendo, la
+Al eliminarla, si el TV estaba encendido se le corta la conexión y en un par de segundos vuelve a
+pedir enlace con su código de cuatro dígitos, donde lo cuenta el capítulo 7.1: a pantalla entera si
+usted había elegido el hub en esa sesión del TV, dentro del panel de ajuste si no. Si estaba
+emitiendo, la
 emisión se corta en ese momento y la pantalla se libera: la ventana del kiosco va por encima de
 todo, así que mientras siguiera sonando taparía justamente el código que hay que leer. El mando del
 televisor vuelve a ser suyo en el mismo instante de la papelera —no hay que reiniciar el TV ni
@@ -562,9 +583,12 @@ quitarlas a mano después de desinstalar.
 1. Compruebe que el TV está encendido y con KioskCast abierta al menos una vez.
 2. Mire la línea de estado del TV: si dice `No encontré ningún hub en la red`, escriba la IP
    del PC del hub y pulse **Conectar** (capítulo 7).
-3. Si dice `Esperando enlace` y el TV está con los cuatro dígitos en pantalla, no está roto: está
+3. Si dice `Esperando enlace` y el TV tiene los cuatro dígitos a la vista, no está roto: está
    esperando que usted los escriba en el panel (**Añadir TV**). Es lo que pasa la primera vez y
-   también después de haber eliminado esa pantalla.
+   también después de haber eliminado esa pantalla. Si los ve **dentro del panel de ajuste** en vez
+   de a pantalla entera, es que el TV conectó solo con un servidor que recordaba o con el primero de
+   su red: pulse **Buscar hub en la red** (o escriba la IP del hub) y el código del servidor correcto
+   pasará a llenar la pantalla.
 4. Verifique que PC y TV están en la misma red. Si el router tiene dos bandas o dos redes
    (una por cable y otra Wi‑Fi de invitados), no se ven.
 5. Si el PC del hub cambió de IP, actualícela en el TV o reserve la dirección en el router.
