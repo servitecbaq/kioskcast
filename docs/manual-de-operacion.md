@@ -1,6 +1,6 @@
 # KioskCast — Manual de funcionamiento
 
-Versión de referencia: hub **2.17.0** · APK de las pantallas **2.17** (versionCode 21).
+Versión de referencia: hub **2.19.0** · APK de las pantallas **2.19** (versionCode 22).
 Escrito el 2026-11-03 sobre lo que hace el código, no sobre lo que debería hacer.
 Para volver a sacar el PDF tras tocar este archivo: `node docs/hacer-pdf.mjs docs/manual-de-operacion.md`.
 
@@ -358,7 +358,9 @@ Las APK se firman con el `debug.keystore` de la máquina que las compila
 otra firmada con un certificado distinto: `INSTALL_FAILED_UPDATE_INCOMPATIBLE`. La única
 salida es desinstalar, y al desinstalar se pierden las preferencias de la app
 (`device_id`, `hub_secret`, `hub_host`, `hub_port`, `kiosk_hold`): la pantalla queda
-desemparejada y hay que volver a registrarla.
+desemparejada y hay que volver a enlazarla con su código de cuatro dígitos (manual de uso,
+capítulo 7.1). Lo mismo pasa al borrarla del panel: el `DELETE /api/screens/:id` es definitivo
+y el TV, al volver a anunciarse, entra como pantalla nueva.
 
 **La regla es compilar y repartir siempre con el mismo keystore** (el `debug.keystore`
 de la máquina habitual, o el mismo fichero copiado a todas las que compilen): así una
@@ -401,6 +403,7 @@ adb shell dumpsys package com.servitecbaq.kioskcast | grep version
 | **2.15** | **Aviso discreto**: con emisión en pantalla, un corte del hub se anuncia con un rectángulo pequeño arriba a la derecha, sin tapar el kiosco con el panel de reconexión. |
 | **2.16** | Al reconectar, si la emisión no se paró, **no vuelve el panel grande** encima del vídeo. |
 | **2.17** | El canal con el hub **ya no se rinde** (antes, cuatro fallos en ~7 s dejaban el kiosco ciego durante horas) y, tras **3 minutos** sin contacto, libera la pantalla. |
+| **2.19** | Eliminar un TV del hub es **borrarlo**: al volver a abrir la app se anuncia como una pantalla nueva y no manda nada hasta que en el panel se escriban los cuatro dígitos que él muestra (caducan a los 15 min y salen solos). |
 
 ## 19. Autoarranque y por qué el candado manda
 

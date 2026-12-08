@@ -24,6 +24,12 @@ import kotlin.coroutines.resume
  * rinde nunca, y que a partir del cuarto fallo avisa con onDead() cada ocho pasadas
  * para que se busque un hub que cambió de IP. Los reintentos siguen aunque la
  * búsqueda no encuentre nada.
+ *
+ * Estar en la misma red y tener el secreto no basta para mandar: el hub apunta esta
+ * pantalla si ya la conoce, y si no la deja pendiente de enlace hasta que alguien
+ * escriba en el panel el código de cuatro dígitos que nosotros enseñamos. Por eso el
+ * `hello` lleva siempre `pairCode`: al borrar la pantalla del hub vuelven a pedirnos
+ * código, y de ahí sale el `pairing` que pinta la pantalla de enlace.
  */
 class HubWsClient(
     private val scope: CoroutineScope,
@@ -52,6 +58,13 @@ class HubWsClient(
          * panel ya no tiene (si no, seguiría sonando un contenido borrado).
          */
         fun onMediaIndex(hashes: List<String>) {}
+        /**
+         * El hub nos conoce pero todavía no nos deja mandar: hay que escribir en el panel el
+         * `codigo` que se está mostrando. `caducaEnMs` es lo que tarda en cambiar solo.
+         */
+        fun onPairing(codigo: String, caducaEnMs: Long) {}
+        /** Ya somos una pantalla del hub: se quita la pantalla de enlace. */
+        fun onEnlazada() {}
     }
 
     sealed class Command {
@@ -74,6 +87,21 @@ class HubWsClient(
     private var heartbeatJob: Job? = null
     private var closedByUs = false
     private var failures = 0
+
+    /**
+     * El hub nos tiene apuntados y manda. Sin esto seguimos enseñando código de enlace aunque
+     * alguien ya nos haya enrolado, y un parpadeo de la red no lo borra: el `registered` de la
+     * reconexión vuelve a ponerlo.
+     */
+    @Volatile private var enlazada = false
+
+    /** El código que llevamos en el último `hello`; se saca uno nuevo en cada conexión sin enrolar. */
+    @Volatile private var codigo = ""
+
+    // Sin `String.format`: según el idioma del Android puede sacar dígitos que no son ASCII y el
+    // hub no vería cuatro números.
+    private fun nuevoCodigo(): String =
+        java.security.SecureRandom().nextInt(10000).toString().padStart(4, '0')
 
     fun start() {
         scope.launch { loop() }
@@ -142,10 +170,12 @@ class HubWsClient(
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 ws = webSocket
                 failures = 0
+                if (!enlazada) codigo = nuevoCodigo()
                 webSocket.send(JSONObject()
                     .put("type", "hello")
                     .put("deviceId", deviceId)
                     .put("name", deviceName)
+                    .put("pairCode", codigo)
                     .toString())
                 events.onConnected()
                 heartbeatJob = scope.launch {
@@ -170,7 +200,11 @@ class HubWsClient(
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                 heartbeatJob?.cancel()
                 ws = null
-                if (closedByUs) failures = 0 else failures++
+                enlazada = false
+                // 4006/4007: el hub nos quitó de su lista o caducó el código. No es un fallo de
+                // red, es la puerta de enlace cerrándose — hay que reconectar enseguida con un
+                // código nuevo, no esperar el backoff acumulada.
+                if (closedByUs || code == 4006 || code == 4007) failures = 0 else failures++
                 if (cont.isActive) cont.resume(failures)
             }
         }
@@ -179,7 +213,25 @@ class HubWsClient(
 
     private fun handle(text: String) {
         val m = try { JSONObject(text) } catch (_: Exception) { return }
-        if (m.optString("type") == "media_index") {
+        val tipo = m.optString("type")
+        // La respuesta al hello dice en qué punto estamos: `registered` manda el hub cuando ya
+        // nos tiene apuntados, `pairing` cuando nos deja esperando a que alguien escriba el
+        // código. Con cualquiera de los dos se limpia el contador de fallos: si no, al volver de
+        // una espera larga de enlace el aviso de «hub perdido» saldría con las cuentas viejas.
+        if (tipo == "registered") {
+            enlazada = true
+            failures = 0
+            events.onEnlazada()
+            return
+        }
+        if (tipo == "pairing") {
+            enlazada = false
+            failures = 0
+            codigo = m.optString("code").ifEmpty { codigo }
+            events.onPairing(codigo, m.optLong("caducaEn", 15 * 60_000L))
+            return
+        }
+        if (tipo == "media_index") {
             val arr = m.optJSONArray("hashes") ?: JSONArray()
             val hashes = ArrayList<String>(arr.length())
             for (i in 0 until arr.length()) {

@@ -44,6 +44,8 @@ class MainActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var panel: View
     private lateinit var aviso: TextView
+    private lateinit var enlace: View
+    private lateinit var enlaceCodigo: TextView
     private val prefs by lazy { Prefs(this) }
 
     private companion object {
@@ -64,6 +66,8 @@ class MainActivity : Activity() {
         panel = findViewById(R.id.setup_panel)
         status = findViewById(R.id.status)
         aviso = findViewById(R.id.warn_badge)
+        enlace = findViewById(R.id.pairing_panel)
+        enlaceCodigo = findViewById(R.id.pairing_code)
 
         findViewById<Button>(R.id.btn_buscar).setOnClickListener { agent?.redescubrir() }
         findViewById<Button>(R.id.btn_conectar).setOnClickListener {
@@ -185,6 +189,8 @@ class MainActivity : Activity() {
 
         override fun warn(text: String?) = showAviso(text)
 
+        override fun pairing(codigo: String?) = showEnlace(codigo)
+
         override fun bringToFront() = bringSelfToFront()
 
         override fun inForeground(): Boolean = visible
@@ -270,6 +276,20 @@ class MainActivity : Activity() {
             else {
                 aviso.text = texto
                 aviso.visibility = View.VISIBLE
+            }
+        }
+    }
+
+    /**
+     * La pantalla de enlace tapa el kiosco entero: mientras el hub no nos enroló no hay nada
+     * que ver en la pantalla más que el código.
+     */
+    private fun showEnlace(codigo: String?) {
+        runOnUiThread {
+            if (codigo == null) enlace.visibility = View.GONE
+            else {
+                enlaceCodigo.text = codigo
+                enlace.visibility = View.VISIBLE
             }
         }
     }

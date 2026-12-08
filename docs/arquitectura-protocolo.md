@@ -34,8 +34,10 @@ el primer arranque y se imprime por consola; identifica al hub frente a las pant
     │                              │                                │
     │  WS ws://hub:8421/ws         │                                │
     │  header X-Kiosk-Secret ─────►│  sin header ──► es un panel    │
-    │  hello {deviceId,name,model} │                                │
-    │◄─ registered {ok,heartbeatMs}│                                │
+    │  hello {deviceId,name,model, │                                │
+    │          pairCode}           │                                │
+    │◄─ registered {ok,heartbeatMs}│  si ya está en `screens`       │
+    │◄─ pairing {code,caducaEn}    │  si es nueva: queda pendiente  │
     │                              │                                │
     │  heartbeat cada 30 s ───────►│  ping WS cada 30 s             │
     │  {foregroundApp,currentHash, │  sin señal 90 s → fuera        │
@@ -92,14 +94,36 @@ no pueden enviar headers propios en un WebSocket, así que su ausencia es fiable
 Handshake (primer mensaje, antes de 5 s, si no: cierre 4001):
 
 ```json
-{ "type": "hello", "deviceId": "android-…", "name": "TV Sala", "model": "TCL C06" }
+{ "type": "hello", "deviceId": "android-…", "name": "TV Sala", "model": "TCL C06",
+  "pairCode": "4821" }
 ```
 
-Respuesta:
+El `pairCode` lo saca la APK (`SecureRandom`, cuatro dígitos) en cada conexión en la que no se
+tiene reconocida, y se manda siempre: el hub lo ignora si la pantalla ya está en `screens`, así
+que el aparato no tiene que llevar la cuenta de si está dentro o fuera.
+
+Si el `device_id` ya tiene fila, el hub registra la conexión y responde:
 
 ```json
 { "type": "registered", "ok": true, "heartbeatMs": 30000 }
 ```
+
+Si no la tiene, **no registra nada**: deja la pantalla en la lista de pendientes y responde:
+
+```json
+{ "type": "pairing", "ok": true, "code": "4821", "caducaEn": 900000 }
+```
+
+El socket se queda abierto y el TV tapa su pantalla con el número en grande. Nadie entra en el hub
+por tener el secreto y la IP: hace falta que el administrador escriba ese código en el panel
+(`POST /api/enlace`), y ésa es la prueba de que alguien está delante del televisor. A los 15 minutos
+sin código el hub cierra con **4007**; la APK no lo cuenta como fallo de red — reconecta enseguida,
+saca un número nuevo y vuelve a pedir enlace, sin que nadie toque el aparato. Un `hello` sin código
+válido se cierra con **4006**, y eliminar una pantalla (`DELETE /api/screens/:id`) también cierra su
+socket con **4006**: al siguiente anuncio la pantalla será desconocida y pedirá código otra vez.
+
+Con `pairing` la APK limpia el contador de intentos y calla el aviso de «hub perdido»: el hub está
+ahí, lo que falta es el enlace.
 
 Heartbeat (cada 30 s; actualiza `foreground_app`, `current_hash`, `volume` y `last_seen`):
 
@@ -269,7 +293,10 @@ de prometer nada a un cliente.
 | POST | `/api/login` | `{ user, password }` → cookie de sesión `kc_session` (HttpOnly, SameSite=Strict, 12 h) |
 | POST | `/api/logout` | invalida la sesión y borra la cookie |
 | GET | `/api/me` | `{ ok, user, role, gestionar }` si hay sesión, 401 si no — el panel lee `role` y `gestionar` para pintar o esconder cada mando |
-| GET | `/api/screens` | `{ screens: [ { id, name, model, ip, online, lastSeen, foregroundApp, apps, currentHash, volume, shotAt, groups, nivel } ] }` (`volume` es `{level,max,muted}` o `null`; `shotAt` es el epoch de la última captura, `0` si nunca hubo; `nivel` es `ver` o `usar` según la cuenta que pide — el admin recibe `usar` en todas) |
+| GET | `/api/screens` | `{ screens: [ { id, name, model, ip, online, lastSeen, foregroundApp, apps, currentHash, volume, shotAt, kioskHold, groups, nivel } ], pendientes: [ { device_id, name, model, ip, desde, caduca, minutos } ] }` (`volume` es `{level,max,muted}` o `null`; `shotAt` es el epoch de la última captura, `0` si nunca hubo; `nivel` es `ver` o `usar` según la cuenta que pide — el admin recibe `usar` en todas; `pendientes` solo lo rellena para el admin, el resto ve `[]`, y **nunca lleva el código**: ése solo lo sabe el TV) |
+| DELETE | `/api/screens/:id` | **eliminar una pantalla (solo admin)**: fuera la fila de `screens`, sus `permisos`, su nombre de todos los `groups.members` y su última captura en disco; si estaba conectada o esperando enlace se le cierra el socket con **4006**. Responde `{ ok, pendientes }`. No queda lista de vetos: el borrado es definitivo y el TV, al volver a anunciarse, es una pantalla desconocida que necesitará código nuevo |
+| GET | `/api/enlace` | `{ pendientes: [...] }` — las pantallas conectadas que aún no forman parte del hub, con `desde`, `caduca` y `minutos` restantes. **Solo admin** |
+| POST | `/api/enlace` | `{ code: "4821" }` — **solo admin**. Coincide con la única pantalla pendiente que lleva ese código en pantalla: la asienta en `screens`, le manda `registered` y la quita de pendientes. Responde `{ ok, name, pendientes }`. **400** si ningún pendiente lo lleva (el código ya cambió), **409** si lo reclaman dos aparatos a la vez (se reinicia la app de una), **429** tras 8 códigos mal en la misma ventana de 15 min — sin ese tope, cuatro dígitos se prueban todos en un rato |
 | GET | `/api/shot/:id` | última captura de esa pantalla como `image/jpeg` (`no-store`, `nosniff`); 404 con mensaje en español si aún no hay archivo |
 | GET | `/api/media` | `{ media: [ { name, sha256, bytes, type, uploadedAt, video, recodiendo, recode_error } ] }` — `video` es la ficha del analizador (`{ancho, alto, fps, duracion, codec, perfil, nivel, etiqueta, veredicto, motivo}`) o `null` en imágenes |
 | POST | `/api/media/upload` | multipart campo `file` (.mp4/.png/.jpg/.jpeg/.gif/.webp/.apng, máx 2 GB); calcula SHA-256, renombra seguro, analiza el vídeo y responde `{ ok, name, sha256, bytes, url, video, aviso }` (`aviso` trae el motivo cuando `veredicto !== 'ok'`) |
@@ -536,6 +563,11 @@ vuelvan a abrirse:
 - **Ninguna concesión se fía del navegador**: los 403 los reparte el hub, así que una cuenta con
   las DevTools abiertas no consigue más que lo que le dieron. Ver «Usuarios y permisos por
   pantalla».
+- **El secreto no da acceso al panel, solo al WebSocket**: una pantalla nueva o eliminada se
+  anuncia, queda pendiente y no manda nada hasta que el administrador escribe en el panel el
+  código de cuatro dígitos que ella tiene en pantalla. El hub no lo guarda en disco (es
+  memoria, caduca en 15 min) y no lo muestra en ninguna lista: lo que se enrola es la
+  coincidencia. Ocho códigos mal en la misma ventana dejan la sesión bloqueada para ese intento.
 - La APK solo descarga medios de la IP del hub registrado y verifica SHA-256.
 
 ## Nota de compilación (Google Drive)

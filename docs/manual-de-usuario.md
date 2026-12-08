@@ -1,7 +1,7 @@
 # KioskCast — Manual de uso
 
-Manual para quien enciende, monta y emite. Escrito el 2026-12-02 sobre el hub **2.17.0**
-y la app de las pantallas **2.17**.
+Manual para quien enciende, monta y emite. Escrito el 2026-12-02 sobre el hub **2.19.0**
+y la app de las pantallas **2.19**.
 
 No hace falta saber programar ni tocar ningún ajuste raro. Si algo del texto no coincide
 con lo que ve su pantalla, mire primero la versión: se lee abajo a la izquierda del panel
@@ -50,7 +50,9 @@ Son tres piezas que trabajan juntas:
 - **El panel.** La pantalla de control, que se abre en el navegador de cualquier equipo de
   la misma red. Desde ahí se suben los archivos y se decide qué se emite en cada pantalla.
 - **La app del televisor.** Se instala en cada TV Android (Android 8 o más nuevo). El TV se
-  conecta solo al hub, baja el contenido y lo reproduce en bucle.
+  busca solo el hub en la red, pero no entra en él hasta que usted escribe en el panel el código
+  de cuatro dígitos que el propio TV pone en pantalla (capítulo 7.1). Después baja el contenido y
+  lo reproduce en bucle.
 
 ![Las tres piezas](img/manual-usuario/devices_odm4.svg)
 
@@ -67,7 +69,7 @@ mandar la app normal del TV).
 | Un PC con Windows 10 o 11 | Es donde se instala el hub. Basta un equipo de oficina corriente. |
 | El archivo `KioskCast-Setup.exe` | Lo entrega Servitecbaq. Pesa unos 27 MB. |
 | Uno o varios TV Android | Android 8 o más nuevo. Vale cualquier Smart TV Android económico. |
-| La app `kioskcast-tv-2.17-release.apk` | También la entrega Servitecbaq. Se lleva al TV en un pendrive. |
+| La app `kioskcast-tv-2.19-release.apk` | También la entrega Servitecbaq. Se lleva al TV en un pendrive. |
 | Un pendrive formateado en FAT32 | Para llevar la app al televisor. |
 | Que el PC y los TV estén en la misma red | Mismo router o mismo conmutador. Si uno va por cable y otro por Wi‑Fi pero son la misma red, vale. |
 
@@ -178,7 +180,7 @@ La app no está en la Play Store: se lleva uno mismo. Hay dos caminos.
 
 ## 6.1 Con un pendrive (el más sencillo)
 
-1. En el PC, copie `kioskcast-tv-2.17-release.apk` a un pendrive (formateado en FAT32).
+1. En el PC, copie `kioskcast-tv-2.19-release.apk` a un pendrive (formateado en FAT32).
 2. Pinche el pendrive en el TV.
 3. En el TV, abra el explorador de archivos que traiga (o **Ajustes → Aplicaciones**) y
    busque el archivo `.apk`.
@@ -196,7 +198,7 @@ activada la «depuración por Android Debug Bridge» (en los TV Android suele es
 
 ```
 adb connect 192.168.1.55:5555
-adb install -r kioskcast-tv-2.17-release.apk
+adb install -r kioskcast-tv-2.19-release.apk
 ```
 
 Sustituya `192.168.1.55` por la IP del televisor. Este paso lo hace normalmente Servitecbaq
@@ -220,10 +222,38 @@ Abra KioskCast en el TV. Verá un panel con una línea de estado:
 
 - `Buscando hub…` — está preguntando en la red, sin que usted toque nada.
 - `Hub encontrado en 192.168.1.40.` — ya lo tiene.
-- `Conectado a 192.168.1.40. Esperando emisión.` — listo. El TV ya aparece en la sección
-  **Pantallas** del panel del hub.
+- `Conectado a 192.168.1.40. Esperando enlace.` — el TV ya ve al hub, pero todavía no forma
+  parte de él. Es lo normal la primera vez.
 
 ![TV conectado](img/manual-usuario/connected_0xor.svg)
+
+## 7.1 El código de enlace
+
+Ese «esperando enlace» llena la pantalla del TV de un número de cuatro dígitos en grande, con
+debajo el aviso: *Escribe estos cuatro dígitos en el panel del hub, en «Añadir TV»*.
+
+En el panel, dentro de **Pantallas**, sale mientras tanto un recuadro amarillo arriba del todo:
+«1 pantalla esperando enlace», con el nombre y el modelo del televisor y los minutos que le
+quedan al código. Pulse **Escribir código** —o el botón **Añadir TV** de la cabecera—, teclee los
+cuatro dígitos que está mostrando el TV y **Enlazar**. El televisor aparece en el panel y su
+pantalla vuelve a lo que tocara.
+
+![Pantalla esperando enlace](img/manual-usuario/16-enlace-pendiente.png)
+
+![Diálogo Escribir código](img/manual-usuario/17-enlace-codigo.png)
+
+- El número lo inventa el propio televisor y **caduca a los 15 minutos**. Si nadie lo escribe,
+  sale otro solo, sin tocar el TV: si le da error, vuelva a mirar la pantalla porque el código
+  que usted tecleó ya no es ese.
+- El código no se guarda en ningún sitio y el panel no lo enseña nunca. Es la prueba de que
+  alguien estaba delante del televisor leyéndolo, igual que el PIN de un Chromecast.
+- La contraseña del portal **no** se escribe en el TV. Cuando el hub contesta a la búsqueda le
+  entrega su clave interna de la casa, y con esa queda autorizado; el código es lo que faltaba
+  para que además usted lo admita.
+- Si el panel avisa de que «dos pantallas reclaman el mismo código», reinicie la app del
+  televisor que sobre: sacará un número nuevo.
+
+## 7.2 Si el TV no encuentra el hub
 
 Si en cambio aparece `No encontré ningún hub en la red.`, hay dos salidas:
 
@@ -232,13 +262,12 @@ Si en cambio aparece `No encontré ningún hub en la red.`, hay dos salidas:
    **Conectar**. Se usa cuando el TV y el PC están en redes distintas (por ejemplo, uno por
    cable y otro por un Wi‑Fi separado) y la búsqueda por broadcast no llega.
 
-El puerto no se escribe: siempre es el 8421. La contraseña del portal **no** se pide en el
-TV: cuando el hub contesta a la búsqueda, entrega ya su clave interna, y con esa queda
-autorizado. Si escribe la IP a mano, el TV hace la misma pregunta directamente a esa
-dirección.
+El puerto no se escribe: siempre es el 8421. Si escribe la IP a mano, el TV hace la misma
+pregunta directamente a esa dirección.
 
-Una vez conectado, el TV se queda registrado. Si se apaga y se vuelve a encender, se
-conecta solo. Si el hub cambia de IP, el TV la reintentará y, si ya no responde, borrará el
+Una vez enlazado, el TV se queda registrado. Si se apaga y se vuelve a encender, se conecta solo
+y **sin pedir código**. El código solo se vuelve a pedir si alguien elimina la pantalla del hub
+(capítulo 12.1). Si el hub cambia de IP, el TV la reintentará y, si ya no responde, borrará el
 recuerdo y volverá a buscar; en ese caso vuelva al paso 2.
 
 [[page]]
@@ -374,6 +403,7 @@ Cada tarjeta de la sección Pantallas tiene su fila de botones a la derecha.
 | **cámara** | Pedirle una foto de lo que está pintando ahora mismo (capítulo 13). |
 | **rejilla** | Ver las apps instaladas en el TV y abrir una. |
 | **recargar** | Reiniciar el agente del TV. Se usa cuando algo se ha quedado colgado. |
+| **papelera** | Eliminar ese TV del hub. Solo lo ve el administrador; se explica abajo. |
 
 Las tarjetas también dicen, en sus etiquetas, la IP del TV, el modelo, a qué grupos
 pertenece, qué app tiene delante, su volumen y la huella de la pieza que está sonando. El
@@ -386,6 +416,28 @@ El botón de la rejilla abre la lista de aplicaciones detectadas en el TV y perm
 una. Sirve para ir a Ajustes, a YouTube o a lo que haga falta sin coger el mando del TV. Si
 la lista viene vacía, pulse **Repetir petición**: el TV tarda unos segundos en responder la
 primera vez.
+
+## 12.1 Eliminar un televisor del hub
+
+La papelera de la tarjeta borra ese TV del hub: se va del panel, de los grupos, de los permisos
+de quien lo tuviera concedido y de las listas que lo apuntaban, y se le tira la última captura
+guardada. El registro queda con una entrada diciendo quién lo hizo y cuándo. Es definitivo, no hay
+lista de retirados.
+
+**No basta con apagarlo o desinstalarle la app.** Un televisor se anuncia solo al hub cada vez que
+arranca la app, y para eso solo necesita la contraseña de la casa — la misma que llevan todos los
+aparatos de la instalación. Por eso el anuncio no vuelve a colarlo: la pantalla eliminada se
+reconoce como nueva, y sin el código que ella misma pone en pantalla no entra.
+
+Al eliminarla, si el TV estaba encendido se le corta la conexión y en un par de segundos se le
+vuelve a llenar la pantalla de un código de cuatro dígitos (capítulo 7.1). Para devolverlo al hub
+se hace igual que con uno recién instalado: **Añadir TV**, teclear el código, **Enlazar**. Y si no
+lo enlaza nadie, ese televisor no recibe ninguna emisión, aunque siga encendido y con la
+contraseña buena.
+
+Si lo que quiere es que un TV desaparezca un rato pero seguir teniéndolo a mano, no le dé a la
+papelera: pare la emisión con **■** y, si es suyo, apáguelo. Cambiarle el nombre o moverlo de
+grupo tampoco exige eliminarlo: se hace desde su propia tarjeta.
 
 [[page]]
 
@@ -444,8 +496,8 @@ hasta que se vuelva a encender) y **papelera** (la elimina con sus concesiones).
 # 15. El registro (por si alguien pregunta)
 
 **Registro** es la bitácora. Ahí queda anotado quién subió un archivo, quién emitió, desde
-qué IP se intentó entrar, cuándo se conectó o se cayó un TV y qué piezas se han descartado
-por no servir para un televisor.
+qué IP se intentó entrar, cuándo se conectó o se cayó un TV, qué pantalla pidió enlace y quién
+la admitió o la eliminó del hub, y qué piezas se han descartado por no servir para un televisor.
 
 ![Registro](img/manual-usuario/15-registro.png)
 
@@ -482,10 +534,19 @@ quitarlas a mano después de desinstalar.
 1. Compruebe que el TV está encendido y con KioskCast abierta al menos una vez.
 2. Mire la línea de estado del TV: si dice `No encontré ningún hub en la red`, escriba la IP
    del PC del hub y pulse **Conectar** (capítulo 7).
-3. Verifique que PC y TV están en la misma red. Si el router tiene dos bandas o dos redes
+3. Si dice `Esperando enlace` y el TV está con los cuatro dígitos en pantalla, no está roto: está
+   esperando que usted los escriba en el panel (**Añadir TV**). Es lo que pasa la primera vez y
+   también después de haber eliminado esa pantalla.
+4. Verifique que PC y TV están en la misma red. Si el router tiene dos bandas o dos redes
    (una por cable y otra Wi‑Fi de invitados), no se ven.
-4. Si el PC del hub cambió de IP, actualícela en el TV o reserve la dirección en el router.
-5. Si nada: apague el TV 30 segundos y vuelva a encenderlo.
+5. Si el PC del hub cambió de IP, actualícela en el TV o reserve la dirección en el router.
+6. Si nada: apague el TV 30 segundos y vuelva a encenderlo.
+
+**«Código mal» o «ninguna pantalla espera con ese código» al enlazar.**
+
+El número de la pantalla cambia cada 15 minutos. Vaya al TV, lea el que está mostrando ahora y
+vuelva a teclearlo. Si el recuadro amarillo del panel ya no lista ese televisor, reinicie la app
+del TV: volverá a anunciarse con un código nuevo en un par de segundos.
 
 **Suena pero no se ve nada / se ve el menú del TV detrás.**
 

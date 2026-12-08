@@ -180,6 +180,17 @@
 
   /* ---------- vacíos ---------- */
   .empty { text-align:center; padding:56px 20px; color:var(--muted); }
+  .enlace { border:1px solid rgba(241,196,15,.45); border-radius:12px; padding:12px 14px; margin-bottom:16px;
+    background:rgba(241,196,15,.07); }
+  .enlace h4 { font-family:var(--f-display); font-size:15px; font-weight:800; margin:0 0 4px; }
+  .enlace p { color:var(--muted); font-size:12.5px; margin:0 0 10px; max-width:78ch; }
+  .enlace .fila { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+  .enlace .fila + .fila { margin-top:7px; }
+  .enlace .n { font-weight:700; }
+  .enlace .q { color:var(--muted); font-size:12px; }
+  .enlace .spacer { flex:1; }
+  .codigo { font-family:var(--f-display); font-size:44px; font-weight:800; letter-spacing:14px;
+    text-align:center; margin:6px 0 2px; }
   .empty img { width:150px; opacity:.55; margin-bottom:14px; }
   .empty h3 { color:var(--ink); font-size:16px; margin-bottom:6px; }
   .empty p { margin:0 auto 18px; max-width:420px; }
@@ -286,11 +297,14 @@
       <h1>Pantallas</h1>
       <span class="muted" id="tvcnt"></span>
       <span class="spacer"></span>
+      <button class="btn sm" id="btn-enlazar" hidden><i data-lucide="link-plus"></i>Añadir TV</button>
       <button class="btn sm" id="btn-emitir-sel" disabled><i data-lucide="play"></i>Emitir en seleccionadas</button>
       <button class="btn sm pri" id="btn-emitir-todas"><i data-lucide="radio"></i>Emitir en todas</button>
     </div>
-    <p class="subhead">Cada TV se anuncia solo cuando arranca la app: lo ves aquí con su estado en vivo.
-      Selecciona pantallas con su casilla o manda órdenes directas con sus botones.</p>
+    <p class="subhead">Cada TV se anuncia solo cuando arranca la app, pero no entra en el hub hasta que
+      escribas el código que él tiene en pantalla. Selecciona pantallas con su casilla o manda órdenes
+      directas con sus botones.</p>
+    <div class="enlace" id="enlace" hidden></div>
     <div class="grid" id="screens"></div>
   </section>
 
@@ -457,7 +471,7 @@ function closeModal() { $('shade').classList.remove('on'); $('modal').innerHTML 
 $('shade').addEventListener('click', (e) => { if (e.target === $('shade')) closeModal(); });
 
 /* ---------------- estado global ---------------- */
-let screens = [], media = [], playlists = [], groups = [], usuarios = [];
+let screens = [], media = [], playlists = [], groups = [], usuarios = [], pendientes = [];
 const sel = new Set();
 let wsUp = false;
 let YO = { user: '', role: 'usuario', gestionar: false };
@@ -476,6 +490,7 @@ function aplicarPermisos() {
   $('nav-usuarios').hidden = !adm;
   $('nav-registro').hidden = !adm;
   $('btn-nuevo-grupo').hidden = !adm;
+  $('btn-enlazar').hidden = !adm;
   $('btn-subir').hidden = !ges;
   $('drop').hidden = !ges;
   $('btn-nueva-lista').hidden = !ges;
@@ -521,6 +536,7 @@ function connectWs() {
     let m; try { m = JSON.parse(ev.data); } catch { return; }
     if (m.type === 'screens') {
       screens = m.screens;
+      pendientes = m.pendientes || [];
       renderScreens();
       if (groups.length) renderGroups();
       renderAppsModal(false);
@@ -534,7 +550,7 @@ function connectWs() {
 
 async function refreshScreens() {
   const j = await api('/api/screens');
-  if (j.screens) { screens = j.screens; renderScreens(); }
+  if (j.screens) { screens = j.screens; pendientes = j.pendientes || []; renderScreens(); }
 }
 
 /* ---------------- pantallas ---------------- */
@@ -551,11 +567,13 @@ function renderScreens() {
   const online = screens.filter((s) => s.online).length;
   $('tvcnt').textContent = screens.length ? `${online} en línea de ${screens.length}` : '';
   $('btn-emitir-sel').disabled = !sel.size;
+  renderPendientes();
   if (!screens.length) {
     const empty = document.createElement('div');
     empty.className = 'empty';
-    empty.innerHTML = `<img src="img/nobody-home_znfu.svg" alt=""><h3>Ninguna pantalla ha llegado todavía</h3>
-      <p>En el TV, abre KioskCast: se anuncia en la red y aparece aquí sola. Si no llega, revisa que el TV
+    empty.innerHTML = `<img src="img/nobody-home_znfu.svg" alt=""><h3>Ninguna pantalla enlazada todavía</h3>
+      <p>En el TV, abre KioskCast: se anuncia en la red y te avisamos aquí arriba con su código.
+      Escríbelo en «Añadir TV» y la pantalla quedará dentro del hub. Si no llega nada, revisa que el TV
       y el hub estén en la misma red.</p>`;
     box.appendChild(empty);
     lucide.createIcons();
@@ -594,6 +612,7 @@ function renderScreens() {
         <button class="sq" data-act="snap" title="Ver qué está mostrando" ${s.online ? '' : 'disabled'}><i data-lucide="camera"></i></button>
         <button class="sq" data-act="apps" title="Apps instaladas: abrir una en el TV" ${s.online ? '' : 'disabled'}><i data-lucide="layout-grid"></i></button>
         <button class="sq" data-act="agent" title="Recargar el agente del TV" ${s.online ? '' : 'disabled'}><i data-lucide="refresh-cw"></i></button>
+        ${esAdmin() ? `<button class="sq red" data-act="eliminar" title="Eliminar del hub: para volver necesitará el código de enlace"><i data-lucide="trash-2"></i></button>` : ''}
       </div>` : ''}`;
     const cb = card.querySelector('input');
     if (cb) cb.addEventListener('change', () => {
@@ -604,6 +623,7 @@ function renderScreens() {
     card.querySelectorAll('[data-act]').forEach((b) => b.addEventListener('click', async () => {
       const act = b.dataset.act;
       if (act === 'emitir') return openBroadcast([s.id], `Emitir en «${s.name}»`);
+      if (act === 'eliminar') return openEliminar(s);
       if (act === 'apps') return openApps(s);
       if (act === 'snap') return requestSnap(s);
       const body = { action: ACT[act] };
@@ -617,6 +637,87 @@ function renderScreens() {
     }));
     box.appendChild(card);
   }
+  lucide.createIcons();
+}
+
+/* ---------------- enlace de pantallas nuevas ---------------- */
+
+/**
+ * Aviso encima de las tarjetas: hay una TV llamando a la puerta. Sólo se ve si hay pendientes,
+ * y nunca se enseña el código — ésa es justo la prueba de que alguien está delante del aparato.
+ */
+function renderPendientes() {
+  const caja = $('enlace');
+  caja.innerHTML = '';
+  caja.hidden = !esAdmin() || !pendientes.length;
+  if (caja.hidden) return;
+  caja.innerHTML = `<h4>${pendientes.length} ${pendientes.length === 1 ? 'pantalla esperando' : 'pantallas esperando'} enlace</h4>
+    <p>Están conectadas al hub, pero todavía no forman parte de él. Mira su pantalla, coge el código
+    de cuatro dígitos y escríbelo aquí. Si nadie lo escribe, caduca en quince minutos y el TV saca otro solo.</p>
+    ${pendientes.map((p) => `<div class="fila">
+      <span class="n">${esc(p.name || p.device_id)}</span>
+      <span class="chip gray"><i data-lucide="tv"></i>${esc(p.model || 'Android')}</span>
+      <span class="q">${esc(p.ip || 'sin IP')}</span>
+      <span class="q">esperando ${haceCuanto(p.desde)} · código válido ${p.minutos} min</span>
+      <span class="spacer"></span>
+      <button class="btn sm" data-enlazar><i data-lucide="key-round"></i>Escribir código</button>
+    </div>`).join('')}`;
+  caja.querySelectorAll('[data-enlazar]').forEach((x) => x.addEventListener('click', () => openEnlace()));
+  lucide.createIcons();
+}
+
+function openEnlace() {
+  const lista = pendientes.length
+    ? `<div class="msub">Esperando ahora mismo: ${pendientes.map((p) =>
+        `<b>${esc(p.name || p.device_id)}</b> (${esc(p.model || 'Android')}, ${p.minutos} min)`).join(', ')}</div>`
+    : `<div class="msub">Ninguna pantalla está esperando ahora mismo. Abre KioskCast en el TV: sale
+       un código en su pantalla y aquí aparece el aviso en cuanto el hub lo vea.</div>`;
+  openModal(`<h2>Añadir TV al hub</h2>
+    <div class="msub">Escribe los cuatro dígitos que está mostrando la pantalla del televisor. El
+    código lo pone el propio TV y caduca a los quince minutos, así que si da error vuelve a mirarlo:
+    puede haber cambiado.</div>
+    ${lista}
+    <input class="codigo" id="en-code" inputmode="numeric" autocomplete="off" maxlength="4"
+      placeholder="····" style="width:100%">
+    <div class="macts"><button class="btn" onclick="closeModal()">Cancelar</button>
+    <button class="btn pri" id="en-go"><i data-lucide="link-plus"></i>Enlazar</button></div>`);
+  const campo = $('en-code');
+  campo.addEventListener('input', () => { campo.value = campo.value.replace(/\D/g, '').slice(0, 4); });
+  campo.addEventListener('keydown', (e) => { if (e.key === 'Enter') $('en-go').click(); });
+  $('en-go').addEventListener('click', async () => {
+    const code = campo.value.trim();
+    if (code.length !== 4) return say('el código son 4 dígitos', true);
+    const j = await api('/api/enlace', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code }) });
+    if (j.ok) {
+      closeModal();
+      say(`«${j.name}» enlazada: ya es una pantalla del hub`);
+      pendientes = j.pendientes || [];
+      renderPendientes();
+      refreshScreens();
+    } else say(failMsg(j), true);
+  });
+  setTimeout(() => campo.focus(), 60);
+  lucide.createIcons();
+}
+
+function openEliminar(s) {
+  openModal(`<h2>¿Eliminar «${esc(s.name)}»?</h2>
+    <div class="msub">Se borra del hub: sale del panel, de los grupos y de las concesiones de su
+    cuenta, y se quitan sus capturas. No queda ninguna lista de vetos — si el televisor vuelve a
+    abrir KioskCast se anunciará como una pantalla nueva y hará falta escribir en el panel el código
+    de cuatro dígitos que él muestre. Para dejar de emitir en él sin borrarlo, usa ■ Parar.</div>
+    <div class="macts"><button class="btn" onclick="closeModal()">Cancelar</button>
+    <button class="btn danger" id="del-go"><i data-lucide="trash-2"></i>Eliminar</button></div>`);
+  $('del-go').addEventListener('click', async () => {
+    const j = await api('/api/screens/' + encodeURIComponent(s.id), { method: 'DELETE' });
+    closeModal();
+    if (j.ok) {
+      sel.delete(s.id);
+      say(`«${s.name}» eliminada: para volver hará falta su código de enlace`);
+      refreshScreens();
+    } else say(failMsg(j), true);
+  });
   lucide.createIcons();
 }
 
@@ -822,6 +923,7 @@ function openBroadcast(targets, title, medios = []) {
 
 $('btn-emitir-todas').addEventListener('click', () => openBroadcast(null, 'Emitir en todas'));
 $('btn-emitir-sel').addEventListener('click', () => openBroadcast([...sel], 'Emitir en las seleccionadas'));
+$('btn-enlazar').addEventListener('click', () => openEnlace());
 
 /* ---------------- grupos ---------------- */
 function screenLabel(id) {

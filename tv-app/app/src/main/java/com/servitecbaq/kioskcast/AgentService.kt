@@ -59,6 +59,8 @@ class AgentService : Service(), HubWsClient.Events {
         fun panel(visible: Boolean)
         /** Aviso discreto en la esquina de la pantalla; null lo quita. */
         fun warn(text: String?)
+        /** El código que hay que escribir en el panel; null cuando ya estamos enlazados. */
+        fun pairing(codigo: String?)
         fun bringToFront()
         fun inForeground(): Boolean
         /** Foto JPEG de lo que pinta el kiosco: {base64, error}. */
@@ -105,6 +107,9 @@ class AgentService : Service(), HubWsClient.Events {
         private set
     /** Texto del aviso de esquina, o null si no hay nada que avisar discretamente. */
     var lastWarn: String? = null
+        private set
+    /** Código de enlace que el hub nos tiene apuntado; null si ya somos pantalla del hub. */
+    var lastPairing: String? = null
         private set
 
     override fun onCreate() {
@@ -158,6 +163,7 @@ class AgentService : Service(), HubWsClient.Events {
         target.status(lastStatus)
         target.panel(lastPanel)
         target.warn(lastWarn)
+        target.pairing(lastPairing)
     }
 
     fun dropUi(target: Ui) {
@@ -347,6 +353,30 @@ class AgentService : Service(), HubWsClient.Events {
         showStatus("Sin contacto con el hub; buscando de nuevo…")
         perdidaDeHub("Sin hub · buscando")
         scope.launch { arranque() }
+    }
+
+    /**
+     * El hub nos ve pero todavía no nos deja mandar: hasta que alguien escriba el código de la
+     * pantalla, esto es lo único que hay que enseñar. Se tapa el panel de ajuste porque ya no
+     * toca buscar el hub — el hub está ahí, lo que falta es el enlace.
+     */
+    override fun onPairing(codigo: String, caducaEnMs: Long) {
+        lastPairing = codigo
+        cuentaSinHub?.cancel()
+        cuentaSinHub = null
+        showPanel(false)
+        showAviso(null)
+        showStatus("Conectado a ${connectedHost ?: "hub"}. Esperando enlace.")
+        ui?.pairing(codigo)
+        // El código sirve de poco si lo está tapando otra app: quien lo escribe está delante
+        // del televisor y necesita verlo.
+        ui?.bringToFront()
+    }
+
+    override fun onEnlazada() {
+        if (lastPairing == null) return
+        lastPairing = null
+        ui?.pairing(null)
     }
 
     override fun foregroundApp(): String = appAlFrente()

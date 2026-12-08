@@ -364,6 +364,34 @@ for (const [col, decl] of [
     db.exec(`ALTER TABLE screens ADD COLUMN ${col} ${decl}`);
   }
 }
+// La lista de bajas duró una versión: ahora una pantalla se borra de verdad y, para volver,
+// hace falta su código de enlace. Se quita la tabla para que no quede ningún veto suelto.
+db.exec('DROP TABLE IF EXISTS retired');
+
+// ---------------------------------------------------------------- enlace de pantallas nuevas
+//
+// El secreto de la casa abre la puerta del WebSocket, pero no debe dar acceso al panel: si no,
+// borrar un TV duraría hasta que volviera a anunciarse y él solo se metería de nuevo. Con el
+// enlace, una pantalla desconocida se queda esperando hasta que el administrador escribe en el
+// panel el código de cuatro dígitos que el propio TV está mostrando. El código lo genera la app
+// del TV y caduca a los quince minutos; al caducar saca otro sin tocar nada.
+const ENLACE_MS = 15 * 60 * 1000;
+const ENLACE_INTENTOS = 8;
+/** deviceId -> { ws, deviceId, name, model, ip, hubHost, code, desde, caduca } */
+const pendientes = new Map();
+/** token de sesión -> { fallos, desde } — cuarentena para que nadie pruebe los 10.000 códigos */
+const intentosEnlace = new Map();
+
+function filasPendientes() {
+  const ahora = Date.now();
+  return [...pendientes.values()]
+    .filter((p) => p.ws.readyState === 1)
+    .map((p) => ({
+      device_id: p.deviceId, name: p.name, model: p.model, ip: p.ip,
+      desde: p.desde, caduca: p.caduca, minutos: Math.max(0, Math.round((p.caduca - ahora) / 60000)),
+    }))
+    .sort((a, b) => a.desde - b.desde);
+}
 
 // ---------------------------------------------------------------- cuentas del portal
 //
@@ -450,7 +478,11 @@ function mensajePara(usuario, msg) {
   switch (msg.type) {
     // También el admin pasa por aquí: sus tarjetas llevan `nivel: 'usar'`, que es lo que
     // el panel lee para pintar los mandos. Devolverlas crudas le dejaría sin botones.
-    case 'screens': return { ...msg, screens: pantallasPara(usuario, msg.screens) };
+    case 'screens': return {
+      ...msg,
+      screens: pantallasPara(usuario, msg.screens),
+      pendientes: esAdmin(usuario) ? filasPendientes() : [],
+    };
     case 'ack': return puedeVer(usuario, msg.screenId) ? msg : null;
     case 'log': return esAdmin(usuario) ? msg : null;
     default: return msg;   // media y media_index: la biblioteca es compartida
@@ -669,7 +701,73 @@ app.get('/api/health', (req, res) => {
   });
 });
 
-app.get('/api/screens', (req, res) => res.json({ screens: pantallasPara(req.usuario) }));
+app.get('/api/screens', (req, res) => res.json({
+  screens: pantallasPara(req.usuario),
+  pendientes: esAdmin(req.usuario) ? filasPendientes() : [],
+}));
+
+/**
+ * Eliminar una pantalla: fuera la fila, sus concesiones, sus grupos y su última captura. No
+ * queda lista de bajas — al anunciarse de nuevo el TV será una pantalla desconocida y tendrá
+ * que volver a enlazarse con su código.
+ */
+app.delete('/api/screens/:id', soloAdmin, asyncH(async (req, res) => {
+  const id = String(req.params.id);
+  const fila = db.prepare('SELECT name, model FROM screens WHERE device_id = ?').get(id);
+  if (!fila) return res.status(404).json({ error: 'esa pantalla no está en el hub' });
+  db.prepare('DELETE FROM screens WHERE device_id = ?').run(id);
+  db.prepare('DELETE FROM permisos WHERE screen = ?').run(id);
+  for (const g of db.prepare('SELECT id, members FROM groups').all()) {
+    const miembros = JSON.parse(g.members || '[]');
+    if (!miembros.includes(id)) continue;
+    db.prepare('UPDATE groups SET members = ?, updated_at = ? WHERE id = ?')
+      .run(JSON.stringify(miembros.filter((m) => m !== id)), Date.now(), g.id);
+  }
+  const p = shotPath(id);
+  if (p) await fsp.unlink(p).catch(() => {});
+  const enEspera = pendientes.get(id);
+  if (enEspera) { try { enEspera.ws.close(4006, 'enlace cancelado'); } catch {} pendientes.delete(id); }
+  const tv = tvs.get(id);
+  if (tv) { try { tv.ws.close(4006, 'pantalla eliminada'); } catch {} }
+  addLog(quien(req), `eliminada «${fila.name || id}» — para volver necesitará el código de enlace del TV`);
+  pushScreens();
+  res.json({ ok: true, pendientes: filasPendientes() });
+}));
+
+/** Las pantallas que están llamando a la puerta con un código puesto en pantalla. */
+app.get('/api/enlace', soloAdmin, (req, res) => res.json({ pendientes: filasPendientes() }));
+
+/**
+ * Enlazar: el código lo escribe quien tiene el TV delante, y ésa es toda la prueba de que la
+ * pantalla es suya. Si dos aparatos reclaman el mismo número no se enrola ninguno: el admin
+ * reinicia la app del que sobre y el TV saca otro código.
+ */
+app.post('/api/enlace', soloAdmin, (req, res) => {
+  const code = String(req.body.code || '').replace(/\D/g, '');
+  if (code.length !== 4) return res.status(400).json({ error: 'el código son 4 dígitos' });
+  const ahora = Date.now();
+  const intentos = intentosEnlace.get(req.sessionToken) || { fallos: 0, desde: ahora };
+  if (intentos.fallos >= ENLACE_INTENTOS && ahora - intentos.desde < ENLACE_MS) {
+    const esperan = Math.ceil((ENLACE_MS - (ahora - intentos.desde)) / 60000);
+    return res.status(429).json({ error: `demasiados códigos mal; vuelve a probar en ${esperan} min` });
+  }
+  const vivas = [...pendientes.values()].filter((p) => p.code === code && p.caduca > ahora && p.ws.readyState === 1);
+  if (!vivas.length) {
+    intentos.fallos++;
+    intentosEnlace.set(req.sessionToken, intentos);
+    addLog(quien(req), 'código de enlace mal escrito: ninguna pantalla espera con ese número');
+    return res.status(400).json({ error: 'ninguna pantalla espera con ese código; mira el TV otra vez, el código cambia cada 15 min' });
+  }
+  if (vivas.length > 1) {
+    addLog(quien(req), `dos pantallas reclaman el mismo código de enlace (${vivas.map((v) => v.name).join(', ')})`);
+    return res.status(409).json({ error: `dos pantallas reclaman el mismo código (${vivas.map((v) => v.name).join(', ')}); reinicia la app de una de ellas` });
+  }
+  pendientes.delete(vivas[0].deviceId);
+  intentosEnlace.delete(req.sessionToken);
+  asentarPantalla(vivas[0]);
+  addLog(quien(req), `enlazada «${vivas[0].name}» (${vivas[0].ip})`);
+  res.json({ ok: true, name: vivas[0].name, pendientes: filasPendientes() });
+});
 
 // Última captura de una pantalla. Sólo si esta cuenta la ve.
 app.get('/api/shot/:id', asyncH(async (req, res) => {
@@ -1267,6 +1365,24 @@ function tvOf(ws) {
   return null;
 }
 
+/**
+ * Un TV ya conocido ocupa su socket: fila en `screens`, alta en `tvs` y `registered`. Lo usa el
+ * `hello` del reconectar y el enlace que acaba de aprobar el administrador.
+ */
+function asentarPantalla(tv) {
+  tvs.set(tv.deviceId, tv);
+  const now = Date.now();
+  db.prepare(`INSERT INTO screens (device_id, name, model, ip, connected, last_seen, first_seen)
+    VALUES (?, ?, ?, ?, 1, ?, ?)
+    ON CONFLICT(device_id) DO UPDATE SET name = excluded.name, model = excluded.model,
+      ip = excluded.ip, connected = 1, last_seen = excluded.last_seen`)
+    .run(tv.deviceId, tv.name, tv.model, tv.ip, now, now);
+  addLog('hub', `conectada «${tv.name}» (${tv.ip})`);
+  try { tv.ws.send(JSON.stringify({ type: 'registered', ok: true, heartbeatMs: HEARTBEAT_MS })); } catch {}
+  pushScreens();
+  pushMediaIndex();   // para que suelte lo que borramos mientras estaba desconectada
+}
+
 wss.on('connection', (ws, req) => {
   if (req.headers['x-kiosk-secret'] === HUB_SECRET) {
     let tv = null;
@@ -1277,26 +1393,45 @@ wss.on('connection', (ws, req) => {
     ws.on('message', (raw) => {
       let m;
       try { m = JSON.parse(raw.toString()); } catch { return; }
+      // El enlace lo aprueba el panel, que va por su propia conexión: para cuando llega la
+      // respuesta del hub, esta pantalla ya está de alta y este socket es suyo. Sin recogerla
+      // aquí, el primer heartbeat se tomaría por un hello y se cortaría con 4002.
+      if (!tv) tv = tvOf(ws);
       if (!tv) {
         if (m.type === 'hello' && typeof m.deviceId === 'string' && m.deviceId) {
-          tv = {
+          const datos = {
             ws, deviceId: m.deviceId, name: String(m.name || m.deviceId),
             model: String(m.model || ''), ip: cleanIp(req.socket.remoteAddress), lastSeen: Date.now(),
             // Dirección por la que este TV nos está viendo: la interfaz local del socket.
             hubHost: cleanIp(req.socket.localAddress),
           };
+          const conocida = db.prepare('SELECT 1 FROM screens WHERE device_id = ?').get(m.deviceId);
+          if (conocida) {
+            clearTimeout(helloTimeout);
+            pendientes.delete(m.deviceId);
+            tv = datos;
+            asentarPantalla(tv);
+            return;
+          }
+          // Pantalla desconocida — nueva o eliminada: no entra sola. Se queda en la lista de
+          // pendientes con el código que ella misma genera, y sólo sale de ahí cuando el
+          // administrador lo escribe en el panel.
+          const code = String(m.pairCode || '').replace(/\D/g, '');
+          if (code.length !== 4) {
+            clearTimeout(helloTimeout);
+            addLog('hub', `«${datos.name}» se anuncia sin código de enlace`);
+            try { ws.close(4006, 'falta el código de enlace'); } catch {}
+            return;
+          }
           clearTimeout(helloTimeout);
-          tvs.set(tv.deviceId, tv);
-          const now = Date.now();
-          db.prepare(`INSERT INTO screens (device_id, name, model, ip, connected, last_seen, first_seen)
-            VALUES (?, ?, ?, ?, 1, ?, ?)
-            ON CONFLICT(device_id) DO UPDATE SET name = excluded.name, model = excluded.model,
-              ip = excluded.ip, connected = 1, last_seen = excluded.last_seen`)
-            .run(tv.deviceId, tv.name, tv.model, tv.ip, now, now);
-          addLog('hub', `conectada «${tv.name}» (${tv.ip})`);
-          ws.send(JSON.stringify({ type: 'registered', ok: true, heartbeatMs: HEARTBEAT_MS }));
+          const antes = pendientes.get(m.deviceId);
+          const ahora = Date.now();
+          pendientes.set(m.deviceId, {
+            ...datos, code, desde: antes ? antes.desde : ahora, caduca: ahora + ENLACE_MS,
+          });
+          if (!antes) addLog('hub', `«${datos.name}» (${datos.ip}) pide enlace: hay que escribir su código en el panel`);
+          try { ws.send(JSON.stringify({ type: 'pairing', ok: true, code, caducaEn: ENLACE_MS })); } catch {}
           pushScreens();
-          pushMediaIndex();   // para que suelte lo que borramos mientras estaba desconectada
         } else {
           try { ws.close(4002, 'hello inválido'); } catch {}
         }
@@ -1366,7 +1501,11 @@ wss.on('connection', (ws, req) => {
 
     ws.on('pong', () => { if (tv) tv.lastSeen = Date.now(); });
     ws.on('close', () => {
-      if (!tv) return;
+      if (!tv) {
+        // Era una pantalla pendiente: sin socket ya no hay a quién enrolarla.
+        for (const [id, p] of pendientes) if (p.ws === ws) { pendientes.delete(id); pushScreens(); break; }
+        return;
+      }
       tvs.delete(tv.deviceId);
       db.prepare('UPDATE screens SET connected = 0, last_seen = ? WHERE device_id = ?').run(Date.now(), tv.deviceId);
       addLog('hub', `desconectada «${tv.name}»`);
@@ -1396,6 +1535,20 @@ const heartbeatTimer = setInterval(() => {
       }
     }
   }
+  // Los códigos de enlace caducan solos: el TV se entera por el cierre del socket, saca un
+  // número nuevo en cuanto reconecta y el panel deja de mostrar uno que ya no sirve.
+  let bajaDePendentes = false;
+  for (const [id, p] of pendientes) {
+    if (p.ws.readyState !== 1) { pendientes.delete(id); bajaDePendentes = true; continue; }
+    try { p.ws.ping(); } catch {}
+    if (now > p.caduca) {
+      pendientes.delete(id);
+      bajaDePendentes = true;
+      addLog('hub', `caducado el código de enlace de «${p.name}»; el TV sacará uno nuevo`);
+      try { p.ws.close(4007, 'código caducado'); } catch {}
+    }
+  }
+  if (bajaDePendentes) pushScreens();
 }, HEARTBEAT_MS);
 heartbeatTimer.unref();
 

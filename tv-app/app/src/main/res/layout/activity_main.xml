@@ -89,6 +89,47 @@
             android:textAllCaps="false" />
     </LinearLayout>
 
+    <!-- Pantalla de enlace: va la última para taparlo todo (el panel de ajuste y el vídeo).
+         Se ve mientras el hub nos tiene apuntados pero sin enrolar; el código lo saca la app y
+         caduca a los quince minutos, así que nadie puede dejar un TV enseñando un número viejo. -->
+    <LinearLayout
+        android:id="@+id/pairing_panel"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="vertical"
+        android:gravity="center"
+        android:background="@color/canvas"
+        android:padding="48dp"
+        android:visibility="gone">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Esta pantalla aún no forma parte del hub"
+            android:textColor="@color/ink"
+            android:textSize="22sp" />
+
+        <TextView
+            android:id="@+id/pairing_code"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="24dp"
+            android:layout_marginBottom="24dp"
+            android:textColor="@color/aqua2"
+            android:textSize="120sp"
+            android:textStyle="bold"
+            android:letterSpacing="0.25" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:gravity="center"
+            android:maxWidth="720dp"
+            android:text="Escribe estos cuatro dígitos en el panel del hub, en «Añadir TV».\nSi nadie los escribe, cambian solos a los 15 minutos."
+            android:textColor="#8FA3BC"
+            android:textSize="16sp" />
+    </LinearLayout>
+
     <!-- Aviso de conexión. Un rectángulo discreto arriba a la derecha, no el panel de
          reconexión: cuando hay emisión en pantalla, tapizar el kiosco sería peor que lo
          que avisa. El panel grande sigue siendo lo que se ve si no hay nada que enseñar. -->
