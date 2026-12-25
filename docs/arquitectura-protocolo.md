@@ -351,6 +351,17 @@ de prometer nada a un cliente.
 | POST | `/api/cuenta/password` | `{ actual, nueva }` — cualquier cuenta, se cambia a sí misma. Pide la actual y responde **400** (no 401) si no cuadra, para que el portal no confunda un tecleo malo con una sesión caducada; cierra las demás sesiones menos la que lo pide |
 | GET | `/api/logs?limit=` | últimas entradas `{ logs: [ { id, ts, who, text } ] }` (máx 2000 filas, poda automática) — **solo admin**: nombra todas las instalaciones |
 | GET | `/media/<archivo>` | medios servidos como estáticos (ETag) |
+| GET | `/api/adb` | **solo admin** — `{ habilitado, binario: {ruta, origen, version}|null, subredes, puerto, apks, tareas, dispositivos }`; cada dispositivo trae `{ serie, etiqueta, estado ('device'/'unauthorized'/'offline'/'sin conexion'), modelo, android, ultimoOk, pantalla }`, con `pantalla` enlazada por IP si ese aparato ya está registrado |
+| POST | `/api/adb/habilitar` | `{ on }` enciende o apaga el control por ADB (se guarda en `ajustes`; con `KIOSKCAST_ADB=0` queda bloqueado aunque se active). **Solo admin** |
+| POST | `/api/adb/binario` | localiza adb o baja los platform-tools a `hub/bin`; responde enseguida `{ ok, enCurso }` y va contando por el WebSocket |
+| POST | `/api/adb/escanear` | barre la /24 de cada interfaz IPv4 del hub buscando el puerto 5555 (de 32 en 32, 400 ms por sonda) y apunta lo que encuentra. **Solo admin** |
+| POST | `/api/adb/alta` · `/api/adb/baja` | `{ serie, etiqueta? }` apunta o quita una dirección (quitar no desinstala nada en el TV, solo borra la fila y su última captura) |
+| POST | `/api/adb/conectar` · `/api/adb/desconectar` | `{ serie }` → `adb connect` / `adb disconnect` |
+| POST | `/api/adb/emparejar` | `{ host, puerto, codigo, puertoAdb? }` → `adb pair` (Android 11+, el puerto de «depuración inalámbrica», no el 5555) y luego conecta |
+| POST | `/api/adb/montar` | `{ serie, apk? }` instala la APK del hub (o la última subida), concede `SYSTEM_ALERT_WINDOW` y `GET_USAGE_STATS` y arranca la app. Responde `{ ok, enCurso, apk }` y el avance sale por el WebSocket; si la firma no cuadra avisa del desinstalar-anterior en vez de tragar el error de Android |
+| POST | `/api/adb/accion` | `{ serie, accion }` con `accion` ∈ `informe`/`soltar`/`arrancar`/`permisos`/`captura`; `captura` guarda el PNG en `data/shots/adb-<serie>.png` y devuelve su URL |
+| GET | `/api/adb/captura/:serie` | última foto por ADB como `image/png` (`no-store`). **Solo admin** |
+| POST | `/api/adb/apk` · DELETE `/api/adb/apk/:name` | sube (multipart `file`, solo `.apk`, máx 2 GB) o quita una APK del hub; se guardan en `data/apk` con su SHA-256, **fuera** de `public/` |
 
 Todas las `/api/*` exigen sesión del panel salvo `login`, `logout` y `me`; `/media/*` queda
 abierto para las TVs (ellas no usan el panel). Encima de la sesión hay tres mallas, y todas se
@@ -397,6 +408,57 @@ de un fallo de caché. Por eso el hub mide el archivo **antes** de emitirlo.
   cuando el códec no arranca, el bucle para tras recorrer todas las piezas sin pintar ninguna,
   despeja la pantalla y deja el motivo visible, en vez de reintentar en silencio sobre el cuadro
   congelado del vídeo anterior.
+
+## Montaje por ADB (hub 2.27)
+
+El canal de control de las pantallas siempre ha sido el WebSocket de la app. ADB es un canal
+**paralelo y opcional**, para el momento del montaje y para cuando el agente no responde: ve los
+televisores aunque todavía no tengan nada instalado, los monta y los suelta.
+
+`hub/adb.js` es el único sitio que toca el binario. Lo que decide su diseño:
+
+- **Nada de shell.** Cada orden es una lista de argumentos fija pasada a `spawn`
+  (`['-s', serie, 'install', '-r', '-t', apk]`, `['shell','am','force-stop', PKG]`…). La
+  dirección del TV se valida con `^[A-Za-z0-9][A-Za-z0-9._:-]{0,62}$` y se rechaza la que empiece
+  por `-`, así que lo que se escribe en el panel no puede convertirse en un comando ni en una
+  opción de adb. No hay ruta alguna que acepte texto libre de órdenes: las acciones son una
+  lista cerrada (`informe`, `soltar`, `arrancar`, `permisos`, `captura`).
+- **El binario no se empaqueta.** Se busca `KIOSKCAST_ADB`, luego `hub/bin`, luego el PATH y, si
+  no, se descargan los platform-tools de Google (≈12 MB) y se sacan de ahí solo `adb` y las dos
+  DLL de Windows. Misma política que ffmpeg. En Windows se llama a
+  `C:\Windows\System32\tar.exe` con su ruta absoluta: un `tar` a secas puede ser el GNU tar de
+  Git, que no abre zip; el segundo intento es PowerShell `Expand-Archive`, y las rutas de ese
+  comando viajan por variables de entorno para no interpolarlas en texto.
+- **Apagado por defecto.** `ajustes.adb = '1'` lo enciende; con la función apagada el hub no
+  lanza ningún proceso adb. `KIOSKCAST_ADB=0` lo deja bloqueado aunque alguien lo active.
+- **Todo es solo-admin.** Las rutas van tras `soloAdmin`, y el mensaje `type:'adb'` se filtra en
+  `mensajePara()` igual que el registro: nombra aparatos e IP de la red.
+- **Lo que no hace:** no reinicia el TV, no instala APK de terceros, no abre un terminal remoto y
+  no manda teclado. Es montaje y desbloqueo, no un panel de control del sistema operativo.
+
+Los trabajos largos (bajar adb, escanear, montar) no bloquean la petición: responden
+`{ ok, enCurso }` enseguida y van contando `{type:'adb', evento:'tarea'|'fin'}` por el WebSocket
+del panel. La clave está en `adbTareas`, indexada por `montar:<serie>` para que un mismo TV no se
+monte dos veces.
+
+**Trampas medidas (TCL C06_2K_GB Android 11 y WSA Android 15, 2026-12-25):**
+
+- `exec-out screencap -p` **no devuelve solo la imagen** en el TCL: delante del PNG escribe su
+  basura de arranque de shell (`Init wrapper system communicator success…`, ~65 bytes). La
+  captura se recorta desde la firma `89 50 4E 47…` y se corta por el último `IEND`.
+- `mCurrentFocus=Window{6563cd0 u0 com.android.mgstv/…}`: el paquete va **después** del id de
+  usuario, no tras el primer espacio.
+- `dumpsys window` y `getprop` salen por **stdout**; un `adb` mal invocado también escribe ahí su
+  aviso (`adb.exe: unknown command …`), que no sirve como modelo de nada y se descarta.
+- El primer `connect` a un TV nuevo saca el diálogo RSA en la pantalla del TV: hay que aceptarlo
+  con el mando. La alternativa sin ese paso es `pair` con el código de «depuración inalámbrica»
+  (Android 11+, puerto distinto del 5555 y caduco a los pocos minutos).
+- La clave RSA vive en el perfil del usuario que ejecuta el servicio (`adb` la guarda en
+  `%USERPROFILE%\.android\adbkey`). Si el hub corre como servicio, ése es el perfil de la cuenta
+  de servicio: aceptar el RSA desde un terminal de usuario no exime al servicio.
+- El `install -r` de una APK firmada con otra clave falla con `SIGNATURE_REQUIRED` /
+  `INSTALL_FAILED_UPDATE_INCOMPATIBLE`. El hub lo traduce a «hay que desinstalar la anterior» en
+  vez de reenviar el texto de Android, porque es el caso de las APK compiladas en la otra PC.
 
 ## APK: kiosco, caché offline-first y bucle
 

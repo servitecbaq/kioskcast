@@ -69,9 +69,9 @@ foreach ($d in @($OutDir, $CacheDir, $BinDir, $OutPut)) {
 if (Test-Path $StageDir) { Remove-Item -LiteralPath $StageDir -Recurse -Force }
 New-Item -ItemType Directory -Path $StageDir | Out-Null
 
-# Los cuatro .js van juntos: server.js importa analizar-medio.js y recodificar.js, así que un
+# Los .js van juntos: server.js importa analizar-medio.js, recodificar.js y adb.js, así que un
 # stage sin ellos arranca y muere en el import (ERR_MODULE_NOT_FOUND) con el servicio en restart.
-foreach ($f in @('server.js', 'analizar-medio.js', 'recodificar.js', 'package.json', 'package-lock.json')) {
+foreach ($f in @('server.js', 'analizar-medio.js', 'recodificar.js', 'adb.js', 'package.json', 'package-lock.json')) {
     $origen = Join-Path $HubDir $f
     if (-not (Test-Path $origen)) { throw "Falta $origen. Ejecuta este script desde la copia del repo." }
     Copy-Item $origen $StageDir

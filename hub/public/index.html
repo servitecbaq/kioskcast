@@ -266,6 +266,7 @@
     <button data-view="grupos"><i data-lucide="users"></i><span>Grupos</span></button>
     <button data-view="medios"><i data-lucide="hard-drive"></i><span>Medios</span></button>
     <button data-view="listas"><i data-lucide="list-music"></i><span>Listas</span></button>
+    <button data-view="montaje" id="nav-montaje" hidden><i data-lucide="cable"></i><span>Montaje</span></button>
     <button data-view="registro" id="nav-registro"><i data-lucide="terminal"></i><span>Registro</span></button>
     <button data-view="usuarios" id="nav-usuarios" hidden><i data-lucide="shield-check"></i><span>Usuarios</span></button>
   </nav>
@@ -343,9 +344,40 @@
     <table id="lists"></table>
   </section>
 
-  <!-- ============ REGISTRO ============ -->
-  <section class="view" id="v-registro">
+  <!-- ============ MONTAJE POR ADB ============ -->
+  <section class="view" id="v-montaje">
     <div class="head">
+      <h1>Montaje por ADB</h1>
+      <span class="muted" id="adbcnt"></span>
+      <span class="spacer"></span>
+      <button class="btn sm" id="btn-adb-alta" hidden><i data-lucide="plus"></i>Apuntar dirección</button>
+      <button class="btn sm" id="btn-adb-escanear" hidden><i data-lucide="radar"></i>Escanear la red</button>
+      <button class="btn sm pri" id="btn-adb-toggle"><i data-lucide="power"></i>Encender el control ADB</button>
+    </div>
+    <p class="subhead">Para televisor con el <strong>modo desarrollador</strong> y la <strong>depuración por red</strong>
+      activados: el hub los ve aunque todavía no tengan nada instalado, les monta KioskCast (APK, los dos permisos
+      que Android no pide y arranque) y los suelta si se quedan colgados. Cada orden es una lista fija de argumentos,
+      nunca un texto escrito a mano; nada de esto funciona con un TV sin depuración activada.</p>
+    <div id="adbaviso"></div>
+    <div class="grid" id="adblist"></div>
+    <div style="height:26px"></div>
+    <div class="head">
+      <h2 style="font-size:16px">APK del hub</h2>
+      <span class="muted" id="apksinfo"></span>
+    </div>
+    <p class="subhead">La versión que se instala por ADB es la que usted suba aquí. Súbala firmada con la misma clave
+      de siempre: si el TV ya tiene una APK de otra firma, hay que desinstalarla antes.</p>
+    <div class="drop" id="apkdrop"><i data-lucide="package-plus"></i>
+      <div><strong>Arrastra la .apk aquí</strong> o haz clic para elegirla</div>
+      <div class="muted" style="font-size:12px">.apk · hasta 2 GB</div>
+      <input type="file" id="apkin" accept=".apk">
+    </div>
+    <div style="height:18px"></div>
+    <table id="apks"></table>
+  </section>
+
+  <!-- ============ REGISTRO ============ -->
+  <section class="view" id="v-registro">    <div class="head">
       <h1>Registro</h1>
       <span class="muted">los últimos 200 sucesos del hub, en vivo</span>
     </div>
@@ -479,6 +511,7 @@ function aplicarPermisos() {
   const adm = esAdmin(), ges = gestionaContenido();
   $('nav-usuarios').hidden = !adm;
   $('nav-registro').hidden = !adm;
+  $('nav-montaje').hidden = !adm;
   $('btn-nuevo-grupo').hidden = !adm;
   $('btn-enlazar').hidden = !adm;
   $('btn-subir').hidden = !ges;
@@ -535,6 +568,7 @@ function connectWs() {
     else if (m.type === 'ack') onAck(m);
     else if (m.type === 'log') appendLog(m.log);
     else if (m.type === 'media') refreshMedia();
+    else if (m.type === 'adb') onAdb(m);
   };
 }
 
@@ -1541,9 +1575,352 @@ async function refreshLogs() {
   if (j.logs) { $('logs').innerHTML = ''; j.logs.forEach(appendLog); }
 }
 
+/* ---------------- montaje por ADB ---------------- */
+/**
+ * Lo que pinta la pestaña. `dispositivos` es lo que el hub tiene apuntado (una fila por TV,
+ * exista o no pantalla registrada); `tareas` son los trabajos largos — bajar adb, escanear la
+ * red, montar un TV — que el hub va contando por el WebSocket.
+ */
+let adb = { habilitado: false, binario: null, subredes: [], puerto: 5555, apks: [], tareas: [], dispositivos: [] };
+const adbCaptura = new Map();   // serie -> URL de la última foto pedida
+
+const adbPost = (ruta, body) => api(ruta, {
+  method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
+const tareaDe = (serie) => adb.tareas.find((t) => t.serie === serie) || null;
+const apkPorDefecto = () => (adb.apks[0] || {}).name || '';
+
+async function refreshAdb() {
+  if (!esAdmin()) return;
+  const j = await api('/api/adb');
+  if (!j.ok && j.status) return;
+  adb = { ...adb, ...j, dispositivos: j.dispositivos || [] };
+  renderAdb();
+}
+
+function onAdb(m) {
+  if (m.evento === 'completo') {
+    adb = { ...adb, ...m, dispositivos: m.dispositivos || adb.dispositivos };
+    renderAdb();
+    return;
+  }
+  if (m.evento === 'tarea') {
+    const i = adb.tareas.findIndex((t) => t.clave === m.tarea.clave);
+    if (i >= 0) adb.tareas[i] = m.tarea; else adb.tareas.push(m.tarea);
+    renderAdb();
+    return;
+  }
+  if (m.evento === 'fin') {
+    adb.tareas = adb.tareas.filter((t) => t.clave !== m.clave);
+    say(m.ok ? `ADB · ${m.detalle || 'hecho'}` : `ADB · ${m.detalle || 'no se pudo hacer'}`, !m.ok);
+    renderAdb();
+    refreshAdb();
+  }
+}
+
+/** El color del chip dice qué falta: sin conectar no es un fallo, unauthorized sí pide ir al TV. */
+function adbEstadoChip(estado) {
+  if (estado === 'device') return '<span class="chip"><i data-lucide="check"></i>listo</span>';
+  if (estado === 'unauthorized') return '<span class="chip warn" title="hay que aceptar el aviso de RSA en la propia pantalla del TV"><i data-lucide="hand"></i>acepta el aviso en la TV</span>';
+  if (estado === 'offline') return '<span class="chip bad"><i data-lucide="plug-zap"></i>sin respuesta</span>';
+  return '<span class="chip gray" title="adb no lo lista: hay que conectar o emparejar"><i data-lucide="plug"></i>sin conectar</span>';
+}
+
+function adbTareaCelula(t) {
+  if (!t) return '';
+  return `<div class="muted" style="font-size:11px;margin-top:4px">${esc(t.mensaje || t.estado)}</div>
+    <div class="bar"><i style="width:100%"></i></div>`;
+}
+
+function renderAdb() {
+  $('btn-adb-alta').hidden = !adb.habilitado;
+  $('btn-adb-escanear').hidden = !adb.habilitado;
+  const boton = $('btn-adb-toggle');
+  boton.className = 'btn sm ' + (adb.habilitado ? 'danger' : 'pri');
+  boton.innerHTML = `<i data-lucide="power"></i>${adb.habilitado ? 'Apagar el control ADB' : 'Encender el control ADB'}`;
+  $('adbcnt').textContent = adb.habilitado
+    ? `${adb.dispositivos.filter((d) => d.estado === 'device').length} listos de ${adb.dispositivos.length}`
+    : 'apagado';
+  $('apksinfo').textContent = adb.apks.length ? `${adb.apks.length} archiv${adb.apks.length === 1 ? 'o' : 'os'} · se instala ${adb.apks[0].name}` : 'ninguna subida todavía';
+
+  const aviso = $('adbaviso');
+  if (!adb.habilitado) {
+    aviso.innerHTML = `<div class="tcard"><div class="info">
+      <div class="name">El control por ADB está apagado</div>
+      <div class="line">Enciéndelo para que el hub pueda bajar los platform-tools (una sola vez,
+        unos 12 MB desde Google) y hablar con los televisores que tengan la depuración por red activada.
+        Mientras esté apagado no se lanza ningún proceso de ADB en este PC.</div>
+    </div></div>`;
+  } else if (!adb.binario) {
+    aviso.innerHTML = `<div class="tcard"><div class="info">
+      <div class="name">adb todavía no está en el PC del hub</div>
+      <div class="line">Se busca en el PATH y, si no está, se descarga a <span class="mono">hub/bin</span>.
+        ${esc((adb.subredes[0] || '—') + '.x')}: ésa es la red que se barrerá al escanear.</div>
+      ${adbTareaCelula(tareaDe('') || adb.tareas.find((t) => t.clave === 'binario'))}
+    </div><div class="acts"><button class="sq go" id="adb-bin" title="Preparar adb ahora"><i data-lucide="download"></i></button></div></div>`;
+  } else {
+    aviso.innerHTML = `<div class="tcard"><div class="info">
+      <div class="name">adb ${esc(String(adb.binario.version || '').replace(/^Android Debug Bridge version /, ''))}
+        <span class="chip gray">${esc(adb.binario.origen === 'path' ? 'el del sistema' : adb.binario.origen === 'bin' ? 'ya descargado' : 'descargado por el hub')}</span></div>
+      <div class="line">Red que se barre al escanear: ${esc(adb.subredes.map((s) => s + '.x').join(', ') || 'ninguna')} ·
+        puerto de depuración ${esc(adb.puerto)}. El primer contacto con un TV nuevo saca en su pantalla el aviso de RSA:
+        hay que aceptarlo con el mando.</div>
+    </div><div class="acts"><button class="sq" id="adb-bin" title="Volver a comprobar el binario"><i data-lucide="refresh-cw"></i></button></div></div>`;
+  }
+
+  const box = $('adblist');
+  box.innerHTML = '';
+  if (adb.habilitado && !adb.dispositivos.length) {
+    const d = document.createElement('div');
+    d.className = 'empty';
+    d.innerHTML = `<img src="img/nobody-home_znfu.svg" alt=""><h3>Ningún TV apuntado</h3>
+      <p>Pulsa «Escanear la red» para buscar pantallas con la depuración por red abierta, o escribe tú su
+      dirección (<span class="mono">192.168.1.55</span>). Aquí sólo se ven las que tienen el modo desarrollador
+      activado: las demás se montan con el pendrive, como siempre.</p>`;
+    box.appendChild(d);
+  }
+  for (const d of adb.dispositivos) {
+    const card = document.createElement('article');
+    card.className = 'tcard';
+    const t = tareaDe(d.serie);
+    const conectado = d.estado === 'device';
+    const foto = adbCaptura.get(d.serie);
+    card.innerHTML = `
+      <span></span>
+      <div class="info">
+        <div class="name">${esc(d.etiqueta || d.serie)}<span class="dot ${conectado ? 'on' : ''}" title="${conectado ? 'adb responde' : 'adb no lista el aparato'}"></span></div>
+        <div class="line">
+          <span class="ip"><i data-lucide="network"></i>${esc(d.serie)}</span>
+          ${adbEstadoChip(d.estado)}
+          ${d.modelo ? `<span class="chip gray"><i data-lucide="tv"></i>${esc(d.modelo)}</span>` : ''}
+          ${d.android ? `<span class="chip gray" title="Android del aparato">Android ${esc(d.android)}</span>` : ''}
+          ${d.pantalla ? `<span class="chip" title="ya enlazada con el hub como pantalla registrada"><i data-lucide="monitor-check"></i>${esc(d.pantalla.nombre)}</span>`
+            : '<span class="chip gray">sin enlazar</span>'}
+          ${d.ultimoOk ? `<span class="chip gray" title="último contacto por ADB">${esc(haceCuanto(d.ultimoOk))}</span>` : ''}
+        </div>
+        ${t ? adbTareaCelula(t) : ''}
+        ${foto ? `<div style="margin-top:8px"><img src="${esc(foto)}" alt="captura por ADB" style="max-width:340px;width:100%;border:1px solid var(--line);border-radius:10px"></div>` : ''}
+      </div>
+      <div class="acts">
+        ${conectado
+          ? `<button class="sq" data-act="desconectar" title="Desconectar (el aparato deja de responder por ADB)"><i data-lucide="plug"></i></button>`
+          : `<button class="sq go" data-act="conectar" title="Conectar por ADB al puerto de depuración"><i data-lucide="plug-zap"></i></button>`}
+        <button class="sq" data-act="emparejar" title="Emparejar con el código de «depuración inalámbrica» (Android 11+)"><i data-lucide="key-round"></i></button>
+        <button class="sq go" data-act="montar" title="Montar: instalar la APK del hub, dar los dos permisos y arrancar" ${conectado && adb.apks.length ? '' : 'disabled'}><i data-lucide="wrench"></i></button>
+        <button class="sq" data-act="informe" title="Modelo, Android y qué app está al frente" ${conectado ? '' : 'disabled'}><i data-lucide="info"></i></button>
+        <button class="sq" data-act="permisos" title="Volver a dar SYSTEM_ALERT_WINDOW y GET_USAGE_STATS" ${conectado ? '' : 'disabled'}><i data-lucide="shield-check"></i></button>
+        <button class="sq" data-act="arrancar" title="Arrancar KioskCast" ${conectado ? '' : 'disabled'}><i data-lucide="play"></i></button>
+        <button class="sq red" data-act="soltar" title="Force-stop: la salida de emergencia cuando el kiosco no se suelta" ${conectado ? '' : 'disabled'}><i data-lucide="unlock"></i></button>
+        <button class="sq" data-act="captura" title="Foto de la pantalla sin pasar por la app" ${conectado ? '' : 'disabled'}><i data-lucide="camera"></i></button>
+        <button class="sq red" data-act="quitar" title="Quitar de la lista (no desinstala nada del TV)"><i data-lucide="trash-2"></i></button>
+      </div>`;
+    card.querySelectorAll('[data-act]').forEach((b) => b.addEventListener('click', () => accionAdb(d, b.dataset.act)));
+    box.appendChild(card);
+  }
+  const bin = $('adb-bin');
+  if (bin) bin.addEventListener('click', prepararAdb);
+  renderApks();
+  lucide.createIcons();
+}
+
+async function prepararAdb() {
+  const j = await adbPost('/api/adb/binario');
+  if (j.ok) say('preparando adb…');
+  else say(failMsg(j), true);
+  renderAdb();
+}
+
+async function accionAdb(d, act) {
+  if (act === 'emparejar') return adbEmparejar(d.serie);
+  if (act === 'alta') return adbAlta();
+  if (act === 'quitar') {
+    openModal(`<h2>¿Quitar ${esc(d.serie)} de la lista?</h2>
+      <div class="msub">Sólo se borra de la lista del hub y su última captura. En el TV no se toca nada:
+      si quieres desinstalar KioskCast, se hace desde sus propios ajustes.</div>
+      <div class="macts"><button class="btn" onclick="closeModal()">Cancelar</button>
+      <button class="btn danger" id="q-go"><i data-lucide="trash-2"></i>Quitar</button></div>`);
+    $('q-go').addEventListener('click', async () => {
+      const j = await adbPost('/api/adb/baja', { serie: d.serie });
+      closeModal();
+      if (j.ok) { adbCaptura.delete(d.serie); say('quitado de la lista'); refreshAdb(); }
+      else say(failMsg(j), true);
+    });
+    return;
+  }
+  if (act === 'montar') return adbMontar(d);
+  if (act === 'captura') {
+    const j = await adbPost('/api/adb/accion', { serie: d.serie, accion: 'captura' });
+    if (j.ok) { adbCaptura.set(d.serie, j.url); renderAdb(); }
+    else say(failMsg(j) || 'el TV no devolvió imagen', true);
+    return;
+  }
+  const nombre = { conectar: 'conectar', desconectar: 'desconectar', informe: 'informe', permisos: 'permisos', arrancar: 'arrancar', soltar: 'soltar' }[act];
+  const j = act === 'conectar' || act === 'desconectar'
+    ? await adbPost('/api/adb/' + act, { serie: d.serie })
+    : await adbPost('/api/adb/accion', { serie: d.serie, accion: act });
+  if (act === 'informe' && j.ok) {
+    openModal(`<h2>${esc(d.serie)}</h2>
+      <div class="msub">
+        <div>Modelo: <strong>${esc(j.modelo || 'sin dato')}</strong></div>
+        <div>Android: <strong>${esc(j.android || 'sin dato')}</strong></div>
+        <div>KioskCast: <strong>${j.kioskcast ? 'instalado' : 'no instalado'}</strong></div>
+        <div>App al frente: <strong>${esc(j.appEnCurso || 'sin foco claro')}</strong></div>
+      </div>
+      <div class="macts"><button class="btn pri" onclick="closeModal()">Cerrar</button></div>`);
+    refreshAdb();
+    return;
+  }
+  if (j.ok) {
+    say(act === 'soltar' ? `force-stop enviado a ${d.serie}`
+      : act === 'permisos' ? (j.aviso ? `permisos: ${j.aviso}` : 'permisos concedidos')
+      : `${nombre} · ${d.serie}`);
+    refreshAdb();
+  } else say(failMsg(j) || j.error || `${nombre} no se hizo`, true);
+}
+
+function adbEmparejar(serie) {
+  const host = String(serie).split(':')[0];
+  openModal(`<h2>Emparejar ${esc(host)}</h2>
+    <div class="msub">En el TV: <strong>Ajustes → Preferencias del sistema → Depuración Android →
+      Depuración inalámbrica</strong>. Se abre una ventana con un número de 6 dígitos y un puerto
+      distintos del de siempre: el código caduca a los pocos minutos, así que escríbelo seguidamente.
+      Con «emparejar» no hace falta aceptar el aviso RSA a mano.</div>
+    <div class="field"><label>Código de emparejamiento</label><input type="text" id="pm-code" inputmode="numeric" placeholder="345612"></div>
+    <div class="field"><label>Puerto de emparejamiento</label><input type="number" id="pm-port" placeholder="37000"></div>
+    <div class="field"><label>Y para trabajar, puerto de depuración <span class="muted">(el que muestra la misma ventana)</span></label>
+      <input type="number" id="pm-adb" placeholder="40000"></div>
+    <div class="macts"><button class="btn" onclick="closeModal()">Cancelar</button>
+      <button class="btn pri" id="pm-go"><i data-lucide="key-round"></i>Emparejar</button></div>`);
+  $('pm-go').addEventListener('click', async () => {
+    const j = await adbPost('/api/adb/emparejar', {
+      host, puerto: $('pm-port').value.trim(), codigo: $('pm-code').value.trim(), puertoAdb: $('pm-adb').value.trim(),
+    });
+    if (!j.ok) { say(failMsg(j) || j.error, true); return; }
+    closeModal();
+    say('emparejado: ya se puede montar');
+    refreshAdb();
+  });
+}
+
+function adbAlta() {
+  openModal(`<h2>Apuntar una pantalla</h2>
+    <div class="msub">Dirección del TV con su puerto de depuración (5555 si no lo cambiaste). Se puede
+      escribir sin puerto: el hub añade 5555.</div>
+    <div class="field"><label>Dirección</label><input type="text" id="ad-serial" placeholder="192.168.1.55:5555"></div>
+    <div class="field"><label>Etiqueta <span class="muted">(opcional: «TV sala», «mostrador»…)</span></label>
+      <input type="text" id="ad-label" placeholder="TV sala"></div>
+    <div class="macts"><button class="btn" onclick="closeModal()">Cancelar</button>
+      <button class="btn pri" id="ad-go"><i data-lucide="plug-zap"></i>Apuntar y conectar</button></div>`);
+  $('ad-go').addEventListener('click', async () => {
+    const raw = $('ad-serial').value.trim();
+    const serie = /:\d+$/.test(raw) ? raw : `${raw}:5555`;
+    const a = await adbPost('/api/adb/alta', { serie, etiqueta: $('ad-label').value.trim() });
+    if (!a.ok) { say(failMsg(a), true); return; }
+    const c = await adbPost('/api/adb/conectar', { serie });
+    closeModal();
+    say(c.ok ? `conectado con ${serie}` : `apuntado, pero ${c.error || 'el TV no respondió'}`, !c.ok);
+    refreshAdb();
+  });
+}
+
+function adbMontar(d) {
+  const apk = apkPorDefecto();
+  openModal(`<h2>Montar ${esc(d.etiqueta || d.serie)}</h2>
+    <div class="msub">El hub hace, en este orden: instalar <strong>${esc(apk)}</strong> sobre el TV,
+      conceder <span class="mono">SYSTEM_ALERT_WINDOW</span> y <span class="mono">GET_USAGE_STATS</span>
+      (sin la primera la emisión se oye pero no se ve) y arrancar la app. Después el TV se anuncia con su
+      código de cuatro dígitos y lo enlazas en «Pantallas».</div>
+    <div class="field"><label>APK a instalar</label>
+      <select id="mo-apk">${adb.apks.map((a) => `<option value="${esc(a.name)}" ${a.name === apk ? 'selected' : ''}>${esc(a.name)} · ${fmtBytes(a.bytes)}</option>`).join('')}</select></div>
+    <div class="macts"><button class="btn" onclick="closeModal()">Cancelar</button>
+      <button class="btn pri" id="mo-go"><i data-lucide="wrench"></i>Montar la pantalla</button></div>`);
+  $('mo-go').addEventListener('click', async () => {
+    const j = await adbPost('/api/adb/montar', { serie: d.serie, apk: $('mo-apk').value });
+    if (!j.ok) { say(failMsg(j), true); return; }
+    closeModal();
+    say(`montando ${d.serie} con ${j.apk}…`);
+    renderAdb();
+  });
+}
+
+function renderApks() {
+  const t = $('apks');
+  if (!adb.apks.length) { t.style.display = 'none'; return; }
+  t.style.display = '';
+  t.innerHTML = `<thead><tr><th>Archivo</th><th>Versión</th><th>Tamaño</th><th>SHA-256</th><th></th></tr></thead>
+    <tbody>${adb.apks.map((a) => `
+      <tr>
+        <td><span class="ico"><i data-lucide="package-plus"></i>${esc(a.name)}</span></td>
+        <td>${esc(a.version || '—')}</td>
+        <td>${fmtBytes(a.bytes)}</td>
+        <td class="mono" title="${esc(a.sha256)}"><span class="muted">${esc(a.sha256.slice(0, 16))}…</span></td>
+        <td><div class="acts" style="justify-content:flex-end">
+          <button class="btn sm" data-mo="${esc(a.name)}"><i data-lucide="wrench"></i>Montar en…</button>
+          <button class="iconbtn" data-del="${esc(a.name)}" title="Borrar del hub"><i data-lucide="trash-2"></i></button>
+        </div></td>
+      </tr>`).join('')}</tbody>`;
+  t.querySelectorAll('[data-del]').forEach((b) => b.addEventListener('click', async () => {
+    const j = await api('/api/adb/apk/' + encodeURIComponent(b.dataset.del), { method: 'DELETE' });
+    if (j.ok) { say('APK borrada'); refreshAdb(); } else say(failMsg(j), true);
+  }));
+  t.querySelectorAll('[data-mo]').forEach((b) => b.addEventListener('click', () => {
+    const name = b.dataset.mo;
+    const vivos = adb.dispositivos;
+    if (!vivos.length) return say('ningún TV apuntado todavía', true);
+    openModal(`<h2>Montar «${esc(name)}»</h2>
+      <div class="msub">Se instala en las pantallas marcadas, una detrás de otra.</div>
+      ${vivos.map((d) => `<label class="sw" style="display:flex;margin:8px 0"><input type="checkbox" data-s="${esc(d.serie)}" ${d.estado === 'device' ? 'checked' : ''}> ${esc(d.etiqueta || d.serie)}</label>`).join('')}
+      <div class="macts"><button class="btn" onclick="closeModal()">Cancelar</button>
+      <button class="btn pri" id="mo-many"><i data-lucide="wrench"></i>Montar</button></div>`);
+    $('mo-many').addEventListener('click', async () => {
+      const marcados = [...document.querySelectorAll('#modal [data-s]:checked')].map((x) => x.dataset.s);
+      closeModal();
+      for (const serie of marcados) {
+        const j = await adbPost('/api/adb/montar', { serie, apk: name });
+        if (!j.ok) say(`${serie}: ${failMsg(j)}`, true);
+      }
+      if (marcados.length) say(`montando en ${marcados.length} pantalla(s)…`);
+      refreshAdb();
+    });
+  }));
+  lucide.createIcons();
+}
+
+$('btn-adb-toggle').addEventListener('click', async () => {
+  const j = await adbPost('/api/adb/habilitar', { on: !adb.habilitado });
+  if (j.ok) {
+    adb.habilitado = !!j.habilitado;
+    say(adb.habilitado ? 'control por ADB encendido: ya se puede preparar adb' : 'control por ADB apagado');
+    refreshAdb();
+  } else say(failMsg(j), true);
+});
+$('btn-adb-alta').addEventListener('click', adbAlta);
+$('btn-adb-escanear').addEventListener('click', async () => {
+  const j = await adbPost('/api/adb/escanear');
+  if (j.ok) { say('escaneando la red en busca de puertos 5555…'); renderAdb(); } else say(failMsg(j), true);
+});
+$('apkin').addEventListener('change', () => subirApk([...$('apkin').files]));
+$('apkdrop').addEventListener('click', () => $('apkin').click());
+$('apkdrop').addEventListener('dragover', (e) => { e.preventDefault(); $('apkdrop').classList.add('over'); });
+$('apkdrop').addEventListener('dragleave', () => $('apkdrop').classList.remove('over'));
+$('apkdrop').addEventListener('drop', (e) => {
+  e.preventDefault();
+  $('apkdrop').classList.remove('over');
+  subirApk([...e.dataTransfer.files]);
+});
+async function subirApk(files) {
+  for (const f of files) {
+    if (!/\.apk$/i.test(f.name)) { say(`${f.name} no es un .apk`, true); continue; }
+    const fd = new FormData();
+    fd.append('file', f);
+    say(`subiendo ${f.name}…`);
+    const j = await api('/api/adb/apk', { method: 'POST', body: fd });
+    if (j.ok) { say(`APK en el hub: ${j.name}`); refreshAdb(); } else say(failMsg(j), true);
+  }
+}
+
 /* ---------------- arranque y latido ---------------- */
 function boot() {
-  refreshScreens(); refreshMedia(); refreshLists(); refreshGroups(); refreshLogs(); refreshUsuarios();
+  refreshScreens(); refreshMedia(); refreshLists(); refreshGroups(); refreshLogs(); refreshUsuarios(); refreshAdb();
 }
 setInterval(() => { if (!wsUp) refreshScreens(); }, 15000);
 (async () => {

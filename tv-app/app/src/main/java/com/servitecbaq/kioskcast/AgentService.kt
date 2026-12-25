@@ -91,6 +91,10 @@ class AgentService : Service(), HubWsClient.Events {
     private var acaboDeLanzar = false
     // Kiosco sujetado por el hub: el vigilante no deja la pantalla hasta que se suelta.
     private var kioscoSujetado = false
+    // Última lista de huellas que mandó el hub, o null si nunca la ha mandado. Con la emisión
+    // parada es la que decide qué sobra en la caché: la pieza que se salvó por estar sonando ya
+    // no tiene nada que salvar. Null importa: sin índice conocido no se borra nada.
+    @Volatile private var hashesDelHub: List<String>? = null
     private var vigilante: Job? = null
     // Cuenta atrás que se arma al perder el hub; si al vencer nadie ha vuelto, libera la pantalla.
     private var cuentaSinHub: Job? = null
@@ -437,10 +441,14 @@ class AgentService : Service(), HubWsClient.Events {
     override fun onMediaIndex(hashes: List<String>) {
         val enCurso = loop.currentHash
         val set = hashes.toSet()
+        hashesDelHub = hashes
         scope.launch {
             cache.podar(set, enCurso)
             if (enCurso != null && enCurso !in set && loop.isLooping()) {
                 loop.stop()
+                // El `podar` de arriba salvó la pieza en curso a propósito; parado el bucle ya
+                // no hay nada sonando que proteger, así que lo borrado se tira en este momento.
+                cache.podar(set)
                 showStatus("El hub borró la pieza en curso; emisión parada.")
                 showPanel(true)
             }
@@ -480,6 +488,9 @@ class AgentService : Service(), HubWsClient.Events {
         is HubWsClient.Command.Stop -> {
             acaboDeLanzar = false
             loop.stop()
+            // Ya no hay emisión: lo que el hub borró y se salvó por estar sonando puede irse.
+            // Sin índice recibido (`null`) no se toca nada — borrar a ciegas tiraría la caché.
+            hashesDelHub?.let { cache.podar(it.toSet()) }
             // Con el kiosco sujetado la pantalla sigue nuestra: se para el bucle, no la retención.
             if (!kioscoSujetado) hideOverlay()
             ui?.bringToFront()

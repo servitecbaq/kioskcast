@@ -154,7 +154,7 @@ LO COMODO: KioskCast-Setup.exe (doble clic y Siguiente -> Siguiente)
    con node.exe y nssm.exe sigue fuera del repo (lo ignora .gitignore).
    Desde el 2026-12-02 la versión también va DENTRO del .exe (VersionInfoProductVersion y
    VersionInfoVersion en installer.iss), así que Explorer y "Aplicaciones y características" la
-   muestran sin abrir el manifiesto. Sale de hub\package.json (2.25.0 desde el 2026-12-08, alineada
+   muestran sin abrir el manifiesto. Sale de hub\package.json (2.27.0 desde el 2026-12-25, alineada
    con la APK para que un mismo número no signifique dos cosas distintas), así que al cambiar el hub
    se sube ahí la versión ANTES de compilar.
 
@@ -342,6 +342,20 @@ POR ADB (Wi-Fi):
        adb connect <IP-DE-LA-TV>:5555
        adb install -r tv-app\dist\kioskcast-tv-2.14-debug.apk
        adb shell am start -n com.servitecbaq.kioskcast/.MainActivity
+
+DESDE EL PANEL, SIN TERMINAL (hub 2.27): la pestaña "Montaje" hace todo lo de arriba y los
+dos appops de una vez. El hub barre la /24 buscando puertos 5555 abiertos, lista los TV
+aunque aún no tengan nada instalado, instala la APK que usted haya subido ahí mismo,
+concede SYSTEM_ALERT_WINDOW y GET_USAGE_STATS y arranca la app. También da "Informe" (qué
+modelo, qué Android, qué app está al frente), "Captura" (foto de la pantalla aunque el
+agente esté colgado) y "Soltar" (force-stop, la salida de emergencia del kiosco).
+Está APAGADO hasta que el administrador lo enciende: encenderlo arranca un servidor adb en
+el PC del hub y la primera vez baja ~12 MB de platform-tools de Google a hub\bin (nada
+empaquetado, igual que ffmpeg). El hub no compone órdenes a partir de texto: hub\adb.js pasa
+a spawn listas de argumentos fijas y valida cada dirección, y no hay ninguna ruta que
+acepte un comando escrito por el usuario. Android 11+ puede saltarse el diálogo RSA con
+"Emparejar" (el código de la depuración inalámbrica, que usa otro puerto).
+Ver docs\arquitectura-protocolo.md, apartado "Montaje por ADB", para las trampas medidas.
 
 ACCESO OPCIONAL PARA VER QUÉ APP ESTÁ AL FRENTE (una sola vez por TV):
 Android no deja consultar las apps en uso sin un permiso que solo se concede por adb.

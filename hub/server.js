@@ -19,6 +19,7 @@ import Database from 'better-sqlite3';
 import { WebSocketServer } from 'ws';
 import { analizarArchivo, textoAnalisis } from './analizar-medio.js';
 import { obtenerFfmpeg, recodificar, objetivoDe } from './recodificar.js';
+import * as adbctl from './adb.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = __dirname;
@@ -27,6 +28,7 @@ const PUBLIC_DIR = path.join(ROOT, 'public');
 const MEDIA_DIR = path.join(PUBLIC_DIR, 'media');
 const SHOTS_DIR = path.join(DATA_DIR, 'shots');
 const TMP_DIR = path.join(DATA_DIR, 'uploads');
+const APK_DIR = path.join(DATA_DIR, 'apk');
 const BIN_DIR = path.join(ROOT, 'bin');
 const SECRET_FILE = path.join(DATA_DIR, 'hub-secret.json');
 const DB_FILE = path.join(DATA_DIR, 'kioskcast.db');
@@ -61,6 +63,7 @@ fs.mkdirSync(DATA_DIR, { recursive: true });
 fs.mkdirSync(MEDIA_DIR, { recursive: true });
 fs.mkdirSync(TMP_DIR, { recursive: true });
 fs.mkdirSync(SHOTS_DIR, { recursive: true });
+fs.mkdirSync(APK_DIR, { recursive: true });
 
 // ---------------------------------------------------------------- secreto del hub
 function loadOrCreateSecret() {
@@ -343,6 +346,24 @@ db.exec(`
     who TEXT NOT NULL,
     text TEXT NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS adb_devices (
+    serie TEXT PRIMARY KEY,
+    etiqueta TEXT DEFAULT '',
+    descubierto INTEGER DEFAULT 0,
+    ultimo_ok INTEGER DEFAULT 0,
+    android TEXT DEFAULT '',
+    modelo TEXT DEFAULT ''
+  );
+  CREATE TABLE IF NOT EXISTS apk_files (
+    name TEXT PRIMARY KEY,
+    sha256 TEXT NOT NULL,
+    bytes INTEGER NOT NULL,
+    subido_at INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS ajustes (
+    clave TEXT PRIMARY KEY,
+    valor TEXT NOT NULL
+  );
 `);
 db.prepare('UPDATE screens SET connected = 0').run();
 if (db.prepare(`SELECT 1 FROM pragma_table_info('playlists') WHERE name = 'duration'`).get()) {
@@ -500,6 +521,8 @@ function mensajePara(usuario, msg) {
     };
     case 'ack': return puedeVer(usuario, msg.screenId) ? msg : null;
     case 'log': return esAdmin(usuario) ? msg : null;
+    // El montaje por ADB nombra aparatos e IP de la red: eso sólo lo ve quien manda la casa.
+    case 'adb': case 'adb_apks': return esAdmin(usuario) ? msg : null;
     default: return msg;   // media y media_index: la biblioteca es compartida
   }
 }
@@ -1043,6 +1066,9 @@ app.delete('/api/media/:name', soloGestion, asyncH(async (req, res) => {
   const fueraDe = borrarMedio(name);
   await fsp.unlink(path.join(MEDIA_DIR, name)).catch(() => {});
   addLog(quien(req), `eliminado «${name}»${fueraDe ? ` (quitado de ${fueraDe} lista(s))` : ''}`);
+  // Sin esto la pantalla sigue guardando el vídeo borrado en su caché hasta el próximo
+  // registro: la poda se guía por el índice, y el índice solo cambia si lo mandamos.
+  pushMediaIndex();
   broadcastToPanels({ type: 'media' });
   res.json({ ok: true, quitadoDeListas: fueraDe });
 }));
@@ -1271,6 +1297,417 @@ app.get('/api/logs', soloAdmin, (req, res) => {
   const logs = db.prepare('SELECT id, ts, who, text FROM logs ORDER BY id DESC LIMIT ?').all(limit).reverse();
   res.json({ logs });
 });
+
+// ---------------------------------------------------------------- montaje por ADB
+/**
+ * Control por ADB de las pantallas con el modo desarrollador activado. Sirve para lo que hoy se
+ * hace a mano desde un terminal: ver qué TV hay en la red aunque todavía no tengan nada
+ * instalado, montar la pantalla (APK + los dos permisos que Android no pide + arranque), soltar
+ * el kiosco cuando se queda colgado y chapar lo que hay en pantalla aunque el agente no conteste.
+ *
+ * Está APAGADO hasta que el administrador lo enciende en el panel, porque encenderlo arranca un
+ * servidor adb en el PC del hub y la primera vez baja ~12 MB de platform-tools de Google (igual
+ * que ffmpeg: nada empaquetado). El hub no compone órdenes a partir de texto: `hub/adb.js` llama
+ * a `spawn` con listas de argumentos fijas y valida cada dirección, así que lo que se escribe en
+ * el panel no puede acabar siendo un comando del sistema.
+ */
+const ADB_PUERTO = 5555;
+const qAdbAll = db.prepare('SELECT * FROM adb_devices ORDER BY ultimo_ok DESC, descubierto DESC, serie');
+const qAdbGet = db.prepare('SELECT * FROM adb_devices WHERE serie = ?');
+const qAdbIns = db.prepare('INSERT INTO adb_devices (serie, etiqueta, descubierto, ultimo_ok, android, modelo) VALUES (?, ?, ?, ?, ?, ?)');
+const qAdbUpd = db.prepare('UPDATE adb_devices SET etiqueta = ?, descubierto = ?, ultimo_ok = ?, android = ?, modelo = ? WHERE serie = ?');
+const qAdbDel = db.prepare('DELETE FROM adb_devices WHERE serie = ?');
+const qApkAll = db.prepare('SELECT * FROM apk_files ORDER BY subido_at DESC');
+const qApkGet = db.prepare('SELECT * FROM apk_files WHERE name = ?');
+const qApkIns = db.prepare('INSERT INTO apk_files (name, sha256, bytes, subido_at) VALUES (?, ?, ?, ?)');
+const qApkDel = db.prepare('DELETE FROM apk_files WHERE name = ?');
+const qAjusteGet = db.prepare('SELECT valor FROM ajustes WHERE clave = ?');
+const qAjusteSet = db.prepare('INSERT INTO ajustes (clave, valor) VALUES (?, ?) ON CONFLICT(clave) DO UPDATE SET valor = excluded.valor');
+
+const ajuste = (clave, porDefecto = '') => (qAjusteGet.get(clave)?.valor ?? porDefecto);
+/** El bloqueo por variable de entorno manda: sirve para dejar la función fuera de una casa. */
+const adbActivo = () => process.env.KIOSKCAST_ADB !== '0' && ajuste('adb', '0') === '1';
+
+/** clave de tarea ('binario', 'escanear' o 'montar:<serie>') -> tarea en curso */
+const adbTareas = new Map();
+
+function emitirAdb(evento) {
+  broadcastToPanels({ type: 'adb', ...evento });
+}
+
+function abrirTarea(clave, serie, estado, mensaje) {
+  const tarea = { clave, serie, estado, mensaje, desde: Date.now() };
+  adbTareas.set(clave, tarea);
+  emitirAdb({ evento: 'tarea', tarea });
+  return tarea;
+}
+
+function cerrarTarea(clave, ok, detalle) {
+  const tarea = adbTareas.get(clave);
+  adbTareas.delete(clave);
+  emitirAdb({ evento: 'fin', clave, serie: tarea?.serie || '', ok, detalle: String(detalle || '').slice(0, 400) });
+}
+
+/** Los avisos de `adb.js` ya están en español y son para el operario: se enseñan tal cual. */
+const adbH = (fn) => (req, res) => fn(req, res).catch((e) => {
+  addLog(quien(req), `adb: ${String(e.message || e).slice(0, 300)}`);
+  res.status(422).json({ error: String(e.message || 'el control por ADB falló').slice(0, 400) });
+});
+
+const adbEncendido = (req, res, next) => (adbActivo()
+  ? next()
+  : res.status(409).json({ error: 'el control por ADB está apagado; enciéndelo en la tarjeta «Montaje por ADB»' }));
+
+function anotarDispositivo(serie, datos = {}) {
+  const antes = qAdbGet.get(serie) || { etiqueta: '', descubierto: 0, ultimo_ok: 0, android: '', modelo: '' };
+  const fila = {
+    serie,
+    etiqueta: datos.etiqueta !== undefined ? normalizaUbicacion(datos.etiqueta) : antes.etiqueta,
+    descubierto: datos.descubierto || antes.descubierto || Date.now(),
+    ultimo_ok: datos.ultimoOk || antes.ultimo_ok,
+    android: datos.android || antes.android,
+    modelo: datos.modelo || antes.modelo,
+  };
+  if (qAdbGet.get(serie)) qAdbUpd.run(fila.etiqueta, fila.descubierto, fila.ultimo_ok, fila.android, fila.modelo, serie);
+  else qAdbIns.run(serie, fila.etiqueta, fila.descubierto, fila.ultimo_ok, fila.android, fila.modelo);
+  return fila;
+}
+
+/** ¿Esta dirección ADB es una pantalla ya registrada? Se cruza por la IP del socket. */
+function pantallaDeSerie(serie) {
+  const host = String(serie).split(':')[0];
+  const fila = db.prepare('SELECT device_id, name, location, ip FROM screens WHERE ip = ?').get(host);
+  if (!fila) return null;
+  return { id: fila.device_id, nombre: normalizaUbicacion(fila.location) || fila.name || fila.device_id };
+}
+
+/** Lista + estado vivo de adb. Va directo a las tarjetas de la pestaña, no por broadcast. */
+async function enviarAdbCompleto(solo) {
+  const destinatarios = [];
+  for (const ws of panels.keys()) {
+    if (ws.readyState !== 1) continue;
+    const u = cuentaActiva(ws.kcUser);
+    if (u && esAdmin(u)) destinatarios.push(ws);
+  }
+  if (solo) { if (!destinatarios.includes(solo)) return; destinatarios.length = 0; destinatarios.push(solo); }
+  if (!destinatarios.length) return;
+  const msg = JSON.stringify({
+    type: 'adb', evento: 'completo', ...estadoCompletoAdb(), dispositivos: await listaAdb(),
+  });
+  for (const ws of destinatarios) { try { ws.send(msg); } catch {} }
+}
+
+async function listaAdb() {
+  let vivos = [];
+  if (adbctl.estadoDelBinario()) {
+    try { vivos = await adbctl.dispositivos(BIN_DIR); } catch { /* sin binario: se responde lo guardado */ }
+  }
+  const porSerie = new Map(vivos.map((d) => [d.serie, d]));
+  return qAdbAll.all().map((r) => {
+    const vivo = porSerie.get(r.serie);
+    return {
+      serie: r.serie,
+      etiqueta: r.etiqueta,
+      descubierto: r.descubierto,
+      ultimoOk: r.ultimo_ok,
+      android: r.android,
+      modelo: (vivo && vivo.modelo) || r.modelo,
+      // 'sin conexion' es lo que hay que enseñar cuando adb no lista el aparato: no es un error.
+      estado: vivo ? vivo.estado : 'sin conexion',
+      pantalla: pantallaDeSerie(r.serie),
+    };
+  });
+}
+
+function estadoCompletoAdb() {
+  return {
+    habilitado: adbActivo(),
+    binario: adbctl.estadoDelBinario(),
+    subredes: adbctl.subredesLocales(),
+    puerto: ADB_PUERTO,
+    apks: qApkAll.all().map((a) => ({ ...a, version: (String(a.name).match(/\d+\.\d+(?:\.\d+)?/) || [])[0] || '' })),
+    tareas: [...adbTareas.values()],
+  };
+}
+
+/** Ruta de la APK a instalar: la pedida por nombre, o la última subida si no se nombra. */
+function apkElegida(nombre) {
+  const fila = nombre ? qApkGet.get(path.basename(String(nombre))) : qApkAll.get();
+  if (!fila) return null;
+  const ruta = path.join(APK_DIR, fila.name);
+  return fs.existsSync(ruta) ? { ...fila, ruta } : null;
+}
+
+app.post('/api/adb/habilitar', soloAdmin, (req, res) => {
+  const on = req.body.on !== false;
+  qAjusteSet.run('adb', on ? '1' : '0');
+  addLog(quien(req), on ? 'control por ADB encendido' : 'control por ADB apagado');
+  res.json({ ok: true, habilitado: adbActivo() });
+});
+
+app.get('/api/adb', soloAdmin, adbH(async (req, res) => {
+  if (!adbActivo()) return res.json({ ...estadoCompletoAdb(), dispositivos: [] });
+  res.json({ ...estadoCompletoAdb(), dispositivos: await listaAdb() });
+}));
+
+/** Prepara el binario (buscar o bajar) antes de la primera orden: la barra lo va contando. */
+app.post('/api/adb/binario', soloAdmin, adbEncendido, adbH(async (req, res) => {
+  if (adbTareas.has('binario')) return res.status(409).json({ error: 'adb ya se está preparando' });
+  const tarea = abrirTarea('binario', '', 'buscando', 'buscando adb');
+  const quienQuien = quien(req);
+  res.json({ ok: true, enCurso: true });
+  try {
+    const info = await adbctl.obtenerAdb(BIN_DIR, (p, leido, total) => {
+      if (!total) return;
+      tarea.estado = 'descargando';
+      tarea.mensaje = `descargando adb ${(leido / 1048576).toFixed(0)}/${(total / 1048576).toFixed(0)} MB`;
+      emitirAdb({ evento: 'tarea', tarea });
+    });
+    cerrarTarea('binario', true, `${info.version} (${info.origen})`);
+    addLog(quienQuien, `adb listo: ${info.version} desde ${info.origen}`);
+    await enviarAdbCompleto();
+  } catch (e) {
+    cerrarTarea('binario', false, e.message);
+    throw e;
+  }
+}));
+
+/** Barrido de la /24 del hub buscando puertos 5555 abiertos; lo que aparece se apunta en la lista. */
+app.post('/api/adb/escanear', soloAdmin, adbEncendido, adbH(async (req, res) => {
+  if (adbTareas.has('escanear')) return res.status(409).json({ error: 'el escaneo ya está en curso' });
+  const tarea = abrirTarea('escanear', '', 'buscando', 'buscando pantallas en la red');
+  const quienQuien = quien(req);
+  res.json({ ok: true, enCurso: true });
+  try {
+    await adbctl.obtenerAdb(BIN_DIR);
+    const hosts = await adbctl.buscarPantallas((host, n) => {
+      tarea.mensaje = `buscando pantallas (${n} encontrada${n === 1 ? 's' : 's'})`;
+      emitirAdb({ evento: 'tarea', tarea });
+    });
+    for (const host of hosts) anotarDispositivo(`${host}:${ADB_PUERTO}`, {});
+    cerrarTarea('escanear', true, hosts.length
+      ? `${hosts.length} pantalla(s) con depuración por red: ${hosts.join(', ')}`
+      : 'ningún TV con el puerto 5555 abierto');
+    addLog(quienQuien, `escaneo ADB: ${hosts.length ? hosts.join(', ') : 'ninguna pantalla con 5555 abierto'}`);
+    await enviarAdbCompleto();
+  } catch (e) {
+    cerrarTarea('escanear', false, e.message);
+    throw e;
+  }
+}));
+
+app.post('/api/adb/alta', soloAdmin, adbEncendido, (req, res) => {
+  const serie = adbctl.serieValida(req.body.serie);
+  if (!serie) return res.status(400).json({ error: 'dirección no válida (192.168.1.55 o 192.168.1.55:5555)' });
+  const fila = anotarDispositivo(serie, { etiqueta: req.body.etiqueta });
+  addLog(quien(req), `pantalla apuntada para ADB: ${serie}`);
+  res.json({ ok: true, fila });
+});
+
+app.post('/api/adb/baja', soloAdmin, adbEncendido, adbH(async (req, res) => {
+  const serie = adbctl.serieValida(req.body.serie);
+  if (!serie) return res.status(400).json({ error: 'dirección no válida' });
+  if (!qAdbGet.get(serie)) return res.status(404).json({ error: 'esa pantalla no está en la lista' });
+  await adbctl.desconectar(BIN_DIR, serie).catch(() => {});
+  qAdbDel.run(serie);
+  const p = capturaAdbPath(serie);
+  if (p) await fsp.rm(p, { force: true }).catch(() => {});
+  addLog(quien(req), `quitada de la lista ADB: ${serie}`);
+  res.json({ ok: true });
+}));
+
+app.post('/api/adb/conectar', soloAdmin, adbEncendido, adbH(async (req, res) => {
+  const serie = adbctl.serieValida(req.body.serie);
+  if (!serie) return res.status(400).json({ error: 'dirección no válida' });
+  await adbctl.obtenerAdb(BIN_DIR);
+  const r = await adbctl.conectar(BIN_DIR, serie);
+  if (r.ok) {
+    anotarDispositivo(serie, { ultimoOk: Date.now() });
+    addLog(quien(req), `adb conectado a ${serie}`);
+  } else addLog(quien(req), `adb no pudo conectar ${serie}: ${r.error}`);
+  res.json({ ok: r.ok, error: r.error, dispositivos: await listaAdb() });
+}));
+
+app.post('/api/adb/desconectar', soloAdmin, adbEncendido, adbH(async (req, res) => {
+  const serie = adbctl.serieValida(req.body.serie);
+  if (!serie) return res.status(400).json({ error: 'dirección no válida' });
+  const r = await adbctl.desconectar(BIN_DIR, serie);
+  res.json({ ...r, dispositivos: await listaAdb() });
+}));
+
+/** Android 11+: el puerto de emparejamiento es el de «depuración inalámbrica», no el 5555. */
+app.post('/api/adb/emparejar', soloAdmin, adbEncendido, adbH(async (req, res) => {
+  const host = String(req.body.host || '').trim();
+  await adbctl.obtenerAdb(BIN_DIR);
+  const r = await adbctl.emparejar(BIN_DIR, host, req.body.puerto, req.body.codigo);
+  if (r.ok) {
+    const serie = adbctl.serieValida(req.body.serie || `${host}:${numeroPuertoAdb(req.body.puertoAdb)}`);
+    if (serie) {
+      const c = await adbctl.conectar(BIN_DIR, serie);
+      if (c.ok) anotarDispositivo(serie, { ultimoOk: Date.now() });
+    }
+    addLog(quien(req), `adb emparejado con ${host}`);
+  } else addLog(quien(req), `adb rechazó el código de ${host}: ${r.error}`);
+  res.json({ ...r, dispositivos: await listaAdb() });
+}));
+
+function numeroPuertoAdb(valor) {
+  const n = Number(valor);
+  return Number.isInteger(n) && n >= 1 && n <= 65535 ? n : ADB_PUERTO;
+}
+
+/** Montar = instalar la APK del hub, dar los dos permisos y arrancar. Tarda: es una tarea. */
+app.post('/api/adb/montar', soloAdmin, adbEncendido, adbH(async (req, res) => {
+  const serie = adbctl.serieValida(req.body.serie);
+  if (!serie) return res.status(400).json({ error: 'dirección no válida' });
+  const apk = apkElegida(req.body.apk);
+  if (!apk) return res.status(400).json({ error: 'no hay APK en el hub: sube la release primero' });
+  const clave = `montar:${serie}`;
+  if (adbTareas.has(clave)) return res.status(409).json({ error: 'esa pantalla ya se está montando' });
+  const quienQuien = quien(req);
+  const tarea = abrirTarea(clave, serie, 'preparando', 'preparando adb');
+  res.json({ ok: true, enCurso: true, apk: apk.name });
+  try {
+    await adbctl.obtenerAdb(BIN_DIR, (p, leido, total) => {
+      if (!total) return;
+      tarea.estado = 'descargando adb';
+      tarea.mensaje = `descargando adb ${(leido / 1048576).toFixed(0)}/${(total / 1048576).toFixed(0)} MB`;
+      emitirAdb({ evento: 'tarea', tarea });
+    });
+    tarea.estado = 'conectando';
+    tarea.mensaje = 'conectando con el TV';
+    emitirAdb({ evento: 'tarea', tarea });
+    const c = await adbctl.conectar(BIN_DIR, serie);
+    if (!c.ok) throw new Error(c.error || 'el TV no respondió');
+    const r = await adbctl.montar(BIN_DIR, serie, apk.ruta, (frase) => {
+      tarea.estado = frase.includes('instalando') ? 'instalando' : 'ajustando';
+      tarea.mensaje = frase;
+      emitirAdb({ evento: 'tarea', tarea });
+    });
+    if (!r.ok) {
+      throw new Error(r.clave
+        ? 'la APK del TV está firmada con otra clave: hay que desinstalar la anterior para montar ésta'
+        : (r.error || 'la instalación falló'));
+    }
+    const info = await adbctl.informe(BIN_DIR, serie).catch(() => null);
+    anotarDispositivo(serie, { ultimoOk: Date.now(), android: info?.android || '', modelo: info?.modelo || '' });
+    addLog(quienQuien, `montado ${serie} con «${apk.name}»${r.aviso ? ` (aviso: ${r.aviso})` : ''}`);
+    cerrarTarea(clave, true, r.aviso || 'montado: el TV debería anunciarse con su código de enlace');
+    await enviarAdbCompleto();
+  } catch (e) {
+    addLog(quienQuien, `fallo montando ${serie}: ${String(e.message || e).slice(0, 240)}`);
+    cerrarTarea(clave, false, e.message);
+  }
+}));
+
+const ACCIONES_ADB = new Set(['informe', 'soltar', 'arrancar', 'permisos', 'captura']);
+app.post('/api/adb/accion', soloAdmin, adbEncendido, adbH(async (req, res) => {
+  const accion = String(req.body.accion || '');
+  if (!ACCIONES_ADB.has(accion)) return res.status(400).json({ error: `acción de ADB desconocida: ${accion || 'vacía'}` });
+  const serie = adbctl.serieValida(req.body.serie);
+  if (!serie) return res.status(400).json({ error: 'dirección no válida' });
+  await adbctl.obtenerAdb(BIN_DIR);
+  if (accion === 'informe') {
+    const r = await adbctl.informe(BIN_DIR, serie);
+    if (r.ok) anotarDispositivo(serie, { ultimoOk: Date.now(), android: r.android, modelo: r.modelo });
+    addLog(quien(req), `adb informe ${serie}: ${r.ok
+      ? `${r.modelo || '?'} · Android ${r.android || '?'} · ${r.kioskcast ? 'KioskCast sí' : 'KioskCast no'} · ${r.appEnCurso || 'sin foco claro'}`
+      : r.error}`);
+    return res.json(r);
+  }
+  if (accion === 'soltar') {
+    const r = await adbctl.soltar(BIN_DIR, serie);
+    addLog(quien(req), `adb force-stop en ${serie}: ${r.ok ? 'hecho' : r.error}`);
+    return res.json(r);
+  }
+  if (accion === 'arrancar') {
+    const r = await adbctl.arrancar(BIN_DIR, serie);
+    addLog(quien(req), `adb arrancar KioskCast en ${serie}: ${r.ok ? 'hecho' : (r.texto || 'no arrancó')}`);
+    return res.json(r);
+  }
+  if (accion === 'permisos') {
+    const r = await adbctl.concederPermisos(BIN_DIR, serie);
+    addLog(quien(req), `adb permisos en ${serie}: ${r.ok ? 'concedidos' : (r.aviso || 'no concedidos')}`);
+    return res.json(r);
+  }
+  const r = await adbctl.captura(BIN_DIR, serie);
+  if (!r.ok) return res.json(r);
+  const archivo = capturaAdbPath(serie);
+  if (!archivo) return res.status(400).json({ error: 'dirección no válida' });
+  await fsp.writeFile(archivo, r.png);
+  res.json({ ok: true, url: `/api/adb/captura/${encodeURIComponent(serie)}?t=${Date.now()}` });
+}));
+
+/** Las fotos por ADB viven aparte: son del aparato, no de una pantalla registrada. */
+function capturaAdbPath(serie) {
+  const safe = String(serie).replace(/[^A-Za-z0-9_.-]/g, '').slice(0, 64);
+  if (!safe) return null;
+  const p = path.join(SHOTS_DIR, `adb-${safe}.png`);
+  return path.dirname(p) === SHOTS_DIR ? p : null;
+}
+
+app.get('/api/adb/captura/:serie', soloAdmin, asyncH(async (req, res) => {
+  const p = capturaAdbPath(String(req.params.serie));
+  if (!p) return res.status(400).json({ error: 'dirección no válida' });
+  try {
+    const buf = await fsp.readFile(p);
+    res.setHeader('Content-Type', 'image/png');
+    res.setHeader('Cache-Control', 'no-store');
+    res.end(buf);
+  } catch {
+    res.status(404).json({ error: 'no hay captura guardada de esa pantalla' });
+  }
+}));
+
+// ---------------------------------------------------------------- APKs para el montaje
+// Van a data/apk, no a public/media: una APK no es contenido de emisión y no debe servirse
+// a cualquiera que acierte con el nombre.
+/** Nombre libre entre las APK ya guardadas (`freeName` sólo mira la biblioteca de medios). */
+function apkName(original) {
+  const limpio = safeName(original);
+  let name = limpio;
+  let n = 1;
+  while (qApkGet.get(name) || fs.existsSync(path.join(APK_DIR, name))) {
+    n++;
+    name = `${path.basename(limpio, '.apk')}-${n}.apk`;
+  }
+  return name;
+}
+
+app.post('/api/adb/apk', soloAdmin, upload.single('file'), asyncH(async (req, res) => {
+  if (!req.file) return res.status(400).json({ error: 'falta el archivo (campo «file»)' });
+  const tmp = req.file.path;
+  try {
+    const ext = path.extname(req.file.originalname).toLowerCase();
+    if (ext !== '.apk') {
+      await fsp.unlink(tmp).catch(() => {});
+      return res.status(400).json({ error: `formato no admitido: ${ext || 'sin extensión'} (ha de ser .apk)` });
+    }
+    const sha256 = await sha256De(tmp);
+    const name = apkName(req.file.originalname);
+    qApkIns.run(name, sha256, req.file.size, Date.now());
+    try {
+      await fsp.rename(tmp, path.join(APK_DIR, name));
+    } catch (e) {
+      qApkDel.run(name);
+      throw e;
+    }
+    addLog(quien(req), `APK subida «${name}» (${(req.file.size / 1048576).toFixed(1)} MB, ${sha256.slice(0, 12)}…)`);
+    res.json({ ok: true, name, sha256, bytes: req.file.size });
+  } catch (e) {
+    await fsp.unlink(tmp).catch(() => {});
+    throw e;
+  }
+}));
+
+app.delete('/api/adb/apk/:name', soloAdmin, asyncH(async (req, res) => {
+  const name = path.basename(String(req.params.name));
+  if (!qApkGet.get(name)) return res.status(404).json({ error: 'esa APK no está en el hub' });
+  qApkDel.run(name);
+  await fsp.unlink(path.join(APK_DIR, name)).catch(() => {});
+  addLog(quien(req), `APK borrada «${name}»`);
+  res.json({ ok: true });
+}));
 
 // ---------------------------------------------------------------- cuentas del portal
 //
@@ -1594,6 +2031,9 @@ wss.on('connection', (ws, req) => {
     ws.kcToken = sessionTokenOf(req.headers.cookie);
     panels.set(ws, u.user);
     ws.send(JSON.stringify(mensajePara(u, { type: 'screens', screens: screenRows() })));
+    // La pestaña de montaje se pinta sola al abrir el panel: si no, quedaría vacía hasta
+    // que alguien pulsara algo.
+    if (esAdmin(u)) enviarAdbCompleto(ws).catch(() => {});
     ws.on('close', () => panels.delete(ws));
     ws.on('error', () => panels.delete(ws));
   }

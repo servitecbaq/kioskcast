@@ -323,10 +323,24 @@ comparándolo contra el repo.
 
 ## 16. Instalar la APK en las pantallas
 
+**Desde el panel (hub 2.27, recomendado cuando el TV tiene modo desarrollador)**: pestaña
+**Montaje** → **Encender el control ADB** → **Escanear la red**. El hub busca los aparatos con el
+puerto 5555 abierto, se listan como tarjetas y, sobre cada una, **Montar** hace de una vez lo que
+antes se hacía a mano: instalar la APK subida al hub, conceder los dos permisos y arrancar la app.
+Quedan además **Informe** (modelo, Android, qué app está al frente), **Captura** (foto de la
+pantalla aunque el agente no conteste), **Permisos** y **Soltar** (force-stop, la salida de
+emergencia del kiosco). La APK se sube en esa misma pestaña.
+
+El hub no lleva adb dentro: lo busca en el PATH y, si no está, descarga los platform-tools de
+Google a `hub\bin` (unos 12 MB, una sola vez). Con la función apagada no se lanza ningún proceso
+de ADB en el PC. Los detalles y las trampas están en *Arquitectura y protocolo*, apartado
+«Montaje por ADB».
+
 **Por USB** (sin red ADB): copiar el `.apk` de `tv-app/dist/` a un pendrive, instalarlo en la
 TV (permite «orígenes desconocidos») y abrir KioskCast una vez.
 
-**Por ADB sobre la red**: en la TV, «ADB por red» en Opciones de desarrollador.
+**Por ADB sobre la red, desde un terminal** (lo de arriba, a mano): en la TV, «ADB por red» en
+Opciones de desarrollador.
 
 ```bash
 adb connect <IP-de-la-TV>:5555
