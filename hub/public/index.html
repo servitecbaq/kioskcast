@@ -128,6 +128,13 @@
   .tcard .line .ip { display:inline-flex; align-items:center; gap:6px; }
   .tcard .line .ip svg { width:14px; height:14px; flex:none; }
   .chips { display:flex; flex-wrap:wrap; gap:6px; }
+  /* La consola adb: salida tal cual la dio el TV, sin reformatear. */
+  .term { margin:0 0 12px; padding:10px 12px; max-height:320px; overflow:auto; background:var(--bg);
+    border:1px solid var(--line); border-radius:10px; font-family:ui-monospace,Consolas,monospace;
+    font-size:12px; line-height:1.55; white-space:pre-wrap; word-break:break-word; }
+  .term b { color:var(--aqua2); font-weight:700; }
+  .term i { color:var(--muted); font-style:normal; }
+  .term img { max-width:100%; border:1px solid var(--line); border-radius:8px; display:block; margin:6px 0; }
   .chip { display:inline-flex; align-items:center; gap:5px; font-size:11px; padding:2px 9px;
     border-radius:999px; background:rgba(25,175,175,.12);
     border:1px solid rgba(25,175,175,.3); color:var(--aqua2); max-width:100%;
@@ -1583,6 +1590,7 @@ async function refreshLogs() {
  */
 let adb = { habilitado: false, binario: null, subredes: [], puerto: 5555, apks: [], tareas: [], dispositivos: [] };
 const adbCaptura = new Map();   // serie -> URL de la última foto pedida
+const adbHistorial = new Map(); // serie -> órdenes escritas en la consola (de esta sesión)
 
 const adbPost = (ruta, body) => api(ruta, {
   method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
@@ -1711,6 +1719,7 @@ function renderAdb() {
         <button class="sq" data-act="arrancar" title="Arrancar KioskCast" ${conectado ? '' : 'disabled'}><i data-lucide="play"></i></button>
         <button class="sq red" data-act="soltar" title="Force-stop: la salida de emergencia cuando el kiosco no se suelta" ${conectado ? '' : 'disabled'}><i data-lucide="unlock"></i></button>
         <button class="sq" data-act="captura" title="Foto de la pantalla sin pasar por la app" ${conectado ? '' : 'disabled'}><i data-lucide="camera"></i></button>
+        <button class="sq" data-act="consola" title="Consola: órdenes de adb sueltas sobre este TV" ${conectado ? '' : 'disabled'}><i data-lucide="terminal"></i></button>
         <button class="sq red" data-act="quitar" title="Quitar de la lista (no desinstala nada del TV)"><i data-lucide="trash-2"></i></button>
       </div>`;
     card.querySelectorAll('[data-act]').forEach((b) => b.addEventListener('click', () => accionAdb(d, b.dataset.act)));
@@ -1731,6 +1740,7 @@ async function prepararAdb() {
 
 async function accionAdb(d, act) {
   if (act === 'emparejar') return adbEmparejar(d.serie);
+  if (act === 'consola') return adbConsola(d.serie);
   if (act === 'alta') return adbAlta();
   if (act === 'quitar') {
     openModal(`<h2>¿Quitar ${esc(d.serie)} de la lista?</h2>
@@ -1775,6 +1785,105 @@ async function accionAdb(d, act) {
       : `${nombre} · ${d.serie}`);
     refreshAdb();
   } else say(failMsg(j) || j.error || `${nombre} no se hizo`, true);
+}
+
+/**
+ * Consola adb sobre un TV. La salida se acumula en el modal — comparar una orden con la anterior es
+ * la mitad del trabajo de diagnóstico— y el historial vive en un mapa por pantalla: las flechas
+ * reabren lo escrito aquí, nada se guarda en el navegador.
+ */
+const ADB_SUGERENCIAS = [
+  ['getprop ro.build.version.release', 'qué Android lleva'],
+  ['dumpsys window | grep -E "mCurrentFocus|mFocusedApp"', 'qué app está al frente'],
+  ['pm list packages -3', 'apps del usuario'],
+  ['settings get system volume', 'volumen actual'],
+  ['input keyevent 4', 'mando: botón atrás'],
+  ['am force-stop com.servitecbaq.kioskcast', 'soltar el kiosco a la fuerza'],
+];
+
+function adbConsola(serie) {
+  const hist = adbHistorial.get(serie) || [];
+  adbHistorial.set(serie, hist);
+  let cursor = hist.length;
+  openModal(`
+    <h2>Consola adb · ${esc(serie)}</h2>
+    <div class="msub">La orden va al shell del <strong>televisor</strong>: el hub lanza
+      <span class="mono">adb -s ${esc(serie)} shell «orden»</span> y devuelve lo que contestó el aparato.
+      En este campo no hay red ni confirmaciones: lo que escribas se ejecuta. Cada orden queda en el
+      registro del hub con tu usuario y su código de salida.</div>
+    <pre class="term" id="kc-out"><i>listo · «Enter» ejecuta · ↑ ↓ reabren las órdenes de esta pantalla</i></pre>
+    <div class="field"><label>Orden</label>
+      <input type="text" id="kc-in" class="mono" autocomplete="off" spellcheck="false"
+        placeholder="getprop ro.build.version.release"></div>
+    <div class="field"><label>Modo · segundos antes de cortar</label>
+      <div style="display:flex;gap:8px">
+        <select id="kc-modo" style="flex:1">
+          <option value="shell">shell (texto)</option>
+          <option value="exec-out">exec-out (bytes: sirve para una foto)</option>
+        </select>
+        <input type="number" id="kc-seg" value="20" min="2" max="120" style="width:92px">
+      </div></div>
+    <div class="chips">${ADB_SUGERENCIAS.map(([cmd, titulo]) =>
+      `<button class="chip gray" data-cmd="${esc(cmd)}" title="${esc(titulo)}">${esc(cmd.length > 32 ? `${cmd.slice(0, 31)}…` : cmd)}</button>`).join('')}</div>
+    <div class="macts">
+      <button class="btn" id="kc-clear">Limpiar</button>
+      <button class="btn" onclick="closeModal()">Cerrar</button>
+      <button class="btn pri" id="kc-go"><i data-lucide="play"></i>Ejecutar</button>
+    </div>`);
+  lucide.createIcons();
+
+  const out = $('kc-out'), inp = $('kc-in'), modo = $('kc-modo'), seg = $('kc-seg'), go = $('kc-go');
+  const anotar = (html) => { out.insertAdjacentHTML('beforeend', html); out.scrollTop = out.scrollHeight; };
+  let ocupado = false;
+
+  const correr = async () => {
+    const orden = inp.value.trim();
+    if (!orden || ocupado) return;
+    ocupado = true;
+    hist.push(orden);
+    cursor = hist.length;
+    inp.value = '';
+    anotar(`\n<b>$</b> ${esc(orden)}\n`);
+    go.disabled = true;
+    let j;
+    try {
+      j = await adbPost('/api/adb/consola', { serie, orden, modo: modo.value, segundos: Number(seg.value) || 20 });
+    } catch (e) {
+      j = { ok: false, error: `el hub no respondió (${e.message})` };
+    }
+    go.disabled = false;
+    ocupado = false;
+    if (!j.ok) {
+      anotar(`<i>${esc(j.error || j.errorMsg || 'el hub no pudo lanzar la orden')}</i>\n`);
+      return;
+    }
+    if (j.imagen) {
+      anotar(`<img src="${esc(j.imagen)}" alt="imagen devuelta por el TV">`);
+      anotar(`<i>${j.bytes} bytes${j.codigo ? ` · código ${j.codigo}` : ''}</i>\n`);
+      return;
+    }
+    const cuerpo = String(j.salida || '').trim();
+    anotar(cuerpo ? `${esc(cuerpo)}\n` : '<i>(sin salida)</i>\n');
+    anotar(`<i>código ${j.codigo ?? 0}${j.trunco ? ' · salida recortada' : ''} · ${((j.ms || 0) / 1000).toFixed(1)} s</i>\n`);
+  };
+
+  go.addEventListener('click', correr);
+  $('kc-clear').addEventListener('click', () => { out.textContent = ''; });
+  inp.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); correr(); return; }
+    if (e.key === 'ArrowUp') { e.preventDefault(); if (!hist.length) return; cursor = Math.max(0, cursor - 1); inp.value = hist[cursor]; return; }
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      if (!hist.length) return;
+      cursor = Math.min(hist.length, cursor + 1);
+      inp.value = cursor === hist.length ? '' : hist[cursor];
+    }
+  });
+  document.querySelectorAll('#shade .chip[data-cmd]').forEach((c) => c.addEventListener('click', () => {
+    inp.value = c.dataset.cmd;
+    inp.focus();
+  }));
+  inp.focus();
 }
 
 function adbEmparejar(serie) {

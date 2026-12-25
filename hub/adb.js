@@ -44,24 +44,27 @@ function nombreBinario() {
   return process.platform === 'win32' ? 'adb.exe' : 'adb';
 }
 
-function lanzar(ruta, args, { timeoutMs = 15_000, binario = false, env } = {}) {
+function lanzar(ruta, args, { timeoutMs = 15_000, binario = false, env, tope } = {}) {
   return new Promise((resolve) => {
     const p = spawn(ruta, args, { windowsHide: true, env });
-    const acumular = (tope) => {
+    const limite = tope || TAMANO_ADB_MAX;
+    const acumular = (topeAcumulado) => {
       const trozos = [];
       let largo = 0;
+      let corto = false;
       return {
         en(c) {
-          if (largo > tope) return;
+          if (largo > topeAcumulado) { corto = true; return; }
           largo += c.length;
           trozos.push(Buffer.from(c));
         },
         texto() { return Buffer.concat(trozos).toString('utf8'); },
         binario() { return Buffer.concat(trozos); },
+        trunco() { return corto; },
       };
     };
     // En modo binario (screencap) sólo se guarda stdout: lo que salga por stderr es texto de aviso.
-    const salida = acumular(TAMANO_ADB_MAX);
+    const salida = acumular(limite);
     const errores = binario ? acumular(64 * 1024) : salida;
     p.stdout.on('data', (c) => salida.en(c));
     p.stderr.on('data', (c) => errores.en(c));
@@ -77,6 +80,7 @@ function lanzar(ruta, args, { timeoutMs = 15_000, binario = false, env } = {}) {
         code: code === null ? -1 : code,
         stdout: binario ? salida.binario() : salida.texto(),
         stderr: vencio ? `adb no respondió en ${Math.round(timeoutMs / 1000)} s` : (binario ? errores.texto() : ''),
+        trunco: salida.trunco(),
       });
     });
   });
@@ -235,7 +239,7 @@ async function extraer(zip, binDir) {
 /** Ejecuta adb con una lista de argumentos fijada por el llamante (nunca por texto libre). */
 async function adb(binDir, args, opts = {}) {
   const info = await obtenerAdb(binDir, opts.alProgreso || (() => {}));
-  return { info, ...await lanzar(info.ruta, args, { timeoutMs: opts.timeoutMs ?? 60_000, binario: opts.binario }) };
+  return { info, ...await lanzar(info.ruta, args, { timeoutMs: opts.timeoutMs ?? 60_000, binario: opts.binario, tope: opts.tope }) };
 }
 
 function fallo(r) {
@@ -406,16 +410,94 @@ export async function captura(binDir, serie) {
   const s = serieValida(serie);
   if (!s) return { ok: false, error: 'dirección no válida' };
   const r = await adb(binDir, ['-s', s, 'exec-out', 'screencap', '-p'], { timeoutMs: 45_000, binario: true });
-  const bruto = Buffer.isBuffer(r.stdout) ? r.stdout : Buffer.alloc(0);
-  const firma = bruto.indexOf(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
-  if (r.code !== 0 || firma < 0) {
-    return { ok: false, error: bruto.length
-      ? `el TV contestó con ${bruto.length} bytes que no son una imagen (¿captura bloqueada por seguridad?)`
+  const png = recortarImagen(r.stdout);
+  if (r.code !== 0 || !png) {
+    const bruto = Buffer.isBuffer(r.stdout) ? r.stdout.length : 0;
+    return { ok: false, error: bruto
+      ? `el TV contestó con ${bruto} bytes que no son una imagen (¿captura bloqueada por seguridad?)`
       : 'el TV no devolvió ninguna imagen (¿captura bloqueada por seguridad?)' };
   }
-  const png = bruto.subarray(firma);
-  const fin = png.lastIndexOf(Buffer.from('IEND', 'ascii'));
-  return { ok: true, png: fin > 0 ? png.subarray(0, fin + 8) : png };
+  return { ok: true, png };
+}
+
+// ---------------------------------------------------------------- consola
+
+/** Lo que escribe el administrador va a la shell del TV: no es un terminal de este PC. */
+const CONSOLA_LARGO_MAX = 2000;
+const CONSOLA_TOPE_TEXTO = 200 * 1024;
+// Una foto de un TV 4K pasa con holgura del medio megabyte: el tope del texto la partiría por la
+// mitad y el navegador mostraría un hueso roto, así que `exec-out` tiene su propio techo.
+const CONSOLA_TOPE_BYTES = 6 * 1024 * 1024;
+const CONSOLA_TIEMPO_MAX = 120_000;
+
+/** PNG o JPEG recortado de la basura que ciertos TV escriben delante; null si no hay imagen. */
+function recortarImagen(bruto, { fotoIncompleta = false } = {}) {
+  const buf = Buffer.isBuffer(bruto) ? bruto : Buffer.alloc(0);
+  const firma = buf.indexOf(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+  if (firma >= 0) {
+    const png = buf.subarray(firma);
+    const fin = png.lastIndexOf(Buffer.from('IEND', 'ascii'));
+    if (fin > 0) return png.subarray(0, fin + 8);
+    // Un PNG sin cierre es una foto a medias: el panel la pintaría rota, así que se avisa.
+    return fotoIncompleta ? null : png;
+  }
+  if (buf[0] === 0xff && buf[1] === 0xd8) {
+    const fin = buf.lastIndexOf(Buffer.from([0xff, 0xd9]));
+    if (fin > 1) return buf.subarray(0, fin + 2);
+    return fotoIncompleta ? null : buf;
+  }
+  return null;
+}
+
+/**
+ * Una orden suelta, tal cual la escribe él, y su salida.
+ *
+ * La línea viaja como UN solo argumento de `adb`, así que lo que la interpreta es el shell del
+ * televisor: nada de aquí se ejecuta en el PC del hub, y ni una IP ni una comilla pueden
+ * convertirse en una opción de adb (ésa va antes de `shell` y aquí la pone el hub).
+ *
+ * No es un terminal interactivo: `adb shell` sin TTY no levanta un bucle de lectura, y empaquetar
+ * uno (node-pty) exigiría un binario nativo para el ABI del Node del instalador. Lo que se pierde
+ * es lo que necesita teclado —`top`, `logcat -c` a chorro—, y para eso está el timeout.
+ */
+export async function consola(binDir, serie, linea, { modo = 'shell', timeoutMs = 20_000 } = {}) {
+  const s = serieValida(serie);
+  if (!s) return { ok: false, error: 'dirección no válida' };
+  const texto = String(linea ?? '').replace(/\r/g, '').trim();
+  if (!texto) return { ok: false, error: 'escribe una orden' };
+  if (texto.length > CONSOLA_LARGO_MAX) return { ok: false, error: `la orden no pasa de ${CONSOLA_LARGO_MAX} caracteres` };
+  const verbo = modo === 'exec-out' ? 'exec-out' : 'shell';
+  const tiempo = Math.min(Math.max(Number(timeoutMs) || 20_000, 2_000), CONSOLA_TIEMPO_MAX);
+  const binario = verbo === 'exec-out';
+  const inicio = Date.now();
+  const r = await adb(binDir, ['-s', s, verbo, texto], {
+    timeoutMs: tiempo, binario, tope: binario ? CONSOLA_TOPE_BYTES : CONSOLA_TOPE_TEXTO,
+  });
+
+  if (binario) {
+    const imagen = recortarImagen(r.stdout, { fotoIncompleta: !!r.trunco });
+    if (imagen) {
+      const mime = imagen[0] === 0x89 ? 'image/png' : 'image/jpeg';
+      return { ok: true, codigo: r.code, imagen: `data:${mime};base64,${imagen.toString('base64')}`, bytes: imagen.length };
+    }
+    if (r.trunco) {
+      return { ok: false, error: `la imagen pasa de ${Math.round(CONSOLA_TOPE_BYTES / 1024)} KB y se quedó a medias`, ms: Date.now() - inicio };
+    }
+  }
+  const bruto = binario ? Buffer.from(r.stdout || []).toString('utf8') : String(r.stdout || '');
+  if (r.code === -1 && !bruto) return { ok: false, error: r.stderr || 'no se pudo lanzar adb', ms: Date.now() - inicio };
+  // Si lo que salió no era texto, no se le manda al panel un muro de glifos: se avisa del tamaño.
+  const nulos = (bruto.match(/\x00/g) || []).length;
+  const salida = nulos > bruto.length / 20
+    ? `(${bruto.length} bytes binarios, ${nulos} nulos: se omite el contenido)`
+    : bruto;
+  return {
+    ok: r.code !== -1,
+    codigo: r.code,
+    salida: `${salida}${r.stderr ? `\n${r.stderr}` : ''}`,
+    trunco: !!r.trunco,
+    ms: Date.now() - inicio,
+  };
 }
 
 // ---------------------------------------------------------------- escaneo de la red

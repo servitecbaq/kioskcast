@@ -1638,6 +1638,34 @@ app.post('/api/adb/accion', soloAdmin, adbEncendido, adbH(async (req, res) => {
   res.json({ ok: true, url: `/api/adb/captura/${encodeURIComponent(serie)}?t=${Date.now()}` });
 }));
 
+/** Una orden por TV a la vez: dos consolas escribiendo en el mismo aparato se pisarían la salida. */
+const consolaEnCurso = new Set();
+
+/**
+ * La consola es el sitio donde el hub deja de traducir y deja mandar. Sigue siendo adb: el texto
+ * viaja como un solo argumento de `adb shell`, así que se ejecuta en el televisor y nunca en este
+ * PC, y lo que se lista o se mira es lo que el administrador quiso mirar. Cada orden queda en el
+ * registro con su autor y su código de salida, que es lo que hace falta cuando alguien pregunta
+ * qué pasó en un TV.
+ */
+app.post('/api/adb/consola', soloAdmin, adbEncendido, adbH(async (req, res) => {
+  const serie = adbctl.serieValida(req.body.serie);
+  if (!serie) return res.status(400).json({ error: 'dirección no válida' });
+  if (consolaEnCurso.has(serie)) return res.status(409).json({ error: 'ese TV aún está contestando la orden anterior' });
+  const modo = req.body.modo === 'exec-out' ? 'exec-out' : 'shell';
+  const segundos = Number(req.body.segundos) || 20;
+  await adbctl.obtenerAdb(BIN_DIR);
+  consolaEnCurso.add(serie);
+  const r = await adbctl.consola(BIN_DIR, serie, String(req.body.orden || ''), {
+    modo, timeoutMs: segundos * 1000,
+  }).finally(() => consolaEnCurso.delete(serie));
+  anotarDispositivo(serie, { ultimoOk: Date.now() });
+  addLog(quien(req), `adb ${modo} ${serie}: ${String(req.body.orden || '').replace(/\s+/g, ' ').slice(0, 160)} → ${
+    r.ok ? `código ${r.codigo ?? 0}${r.imagen ? `, imagen ${r.bytes} B` : ''}${r.trunco ? ', salida recortada' : ''}`
+      : (r.error || 'no se pudo ejecutar')}`);
+  res.json(r);
+}));
+
 /** Las fotos por ADB viven aparte: son del aparato, no de una pantalla registrada. */
 function capturaAdbPath(serie) {
   const safe = String(serie).replace(/[^A-Za-z0-9_.-]/g, '').slice(0, 64);

@@ -154,7 +154,7 @@ LO COMODO: KioskCast-Setup.exe (doble clic y Siguiente -> Siguiente)
    con node.exe y nssm.exe sigue fuera del repo (lo ignora .gitignore).
    Desde el 2026-12-02 la versión también va DENTRO del .exe (VersionInfoProductVersion y
    VersionInfoVersion en installer.iss), así que Explorer y "Aplicaciones y características" la
-   muestran sin abrir el manifiesto. Sale de hub\package.json (2.27.0 desde el 2026-12-25, alineada
+   muestran sin abrir el manifiesto. Sale de hub\package.json (2.28.0 desde el 2026-12-25, alineada
    con la APK para que un mismo número no signifique dos cosas distintas), así que al cambiar el hub
    se sube ahí la versión ANTES de compilar.
 
@@ -351,10 +351,18 @@ modelo, qué Android, qué app está al frente), "Captura" (foto de la pantalla 
 agente esté colgado) y "Soltar" (force-stop, la salida de emergencia del kiosco).
 Está APAGADO hasta que el administrador lo enciende: encenderlo arranca un servidor adb en
 el PC del hub y la primera vez baja ~12 MB de platform-tools de Google a hub\bin (nada
-empaquetado, igual que ffmpeg). El hub no compone órdenes a partir de texto: hub\adb.js pasa
-a spawn listas de argumentos fijas y valida cada dirección, y no hay ninguna ruta que
-acepte un comando escrito por el usuario. Android 11+ puede saltarse el diálogo RSA con
+empaquetado, igual que ffmpeg). Las acciones preestablecidas no componen órdenes a partir de
+texto: hub\adb.js pasa a spawn listas de argumentos fijas y valida cada dirección, así que lo
+escrito en el panel no puede volverse una opción de adb. Android 11+ puede saltarse el diálogo RSA con
 "Emparejar" (el código de la depuración inalámbrica, que usa otro puerto).
+La CONSOLA (botón de terminal en cada tarjeta, desde el hub 2.28) sí acepta texto libre, pero ese
+texto viaja como UN solo argumento de "adb -s <serie> shell <orden>" y lo interpreta el
+televisor: en el PC del hub no se ejecuta nada (verificado 2026-12-25 — "ver" e "ipconfig"
+contestan "/system/bin/sh: … inaccessible or not found" con código 127, y
+"dumpsys window | grep -E …" se pipea dentro del TV). Sus techos: 2 000 caracteres, 200 KB de
+texto, 6 MB de bytes, de 2 a 120 segundos y una orden por aparato; en modo "exec-out" una
+"screencap -p" vuelve como imagen dentro del panel, y cada línea queda en el registro del hub
+con su autor, su modo y su código de salida.
 Ver docs\arquitectura-protocolo.md, apartado "Montaje por ADB", para las trampas medidas.
 
 ACCESO OPCIONAL PARA VER QUÉ APP ESTÁ AL FRENTE (una sola vez por TV):

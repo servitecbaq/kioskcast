@@ -360,6 +360,7 @@ de prometer nada a un cliente.
 | POST | `/api/adb/emparejar` | `{ host, puerto, codigo, puertoAdb? }` → `adb pair` (Android 11+, el puerto de «depuración inalámbrica», no el 5555) y luego conecta |
 | POST | `/api/adb/montar` | `{ serie, apk? }` instala la APK del hub (o la última subida), concede `SYSTEM_ALERT_WINDOW` y `GET_USAGE_STATS` y arranca la app. Responde `{ ok, enCurso, apk }` y el avance sale por el WebSocket; si la firma no cuadra avisa del desinstalar-anterior en vez de tragar el error de Android |
 | POST | `/api/adb/accion` | `{ serie, accion }` con `accion` ∈ `informe`/`soltar`/`arrancar`/`permisos`/`captura`; `captura` guarda el PNG en `data/shots/adb-<serie>.png` y devuelve su URL |
+| POST | `/api/adb/consola` | `{ serie, orden, modo?, segundos? }` — la consola: manda `orden` tal cual al shell del TV (`modo` = `shell`, texto, o `exec-out`, bytes). Responde `{ ok, codigo, salida, trunco, ms }`, o `{ ok, imagen: 'data:image/png;base64,…', bytes }` cuando `exec-out` devuelve una foto. Techos: 2 000 caracteres de orden, 200 KB de texto / 6 MB de bytes, de 2 a 120 s; una orden por TV en curso (409 si el aparato aún contesta). **Solo admin** |
 | GET | `/api/adb/captura/:serie` | última foto por ADB como `image/png` (`no-store`). **Solo admin** |
 | POST | `/api/adb/apk` · DELETE `/api/adb/apk/:name` | sube (multipart `file`, solo `.apk`, máx 2 GB) o quita una APK del hub; se guardan en `data/apk` con su SHA-256, **fuera** de `public/` |
 
@@ -409,7 +410,7 @@ de un fallo de caché. Por eso el hub mide el archivo **antes** de emitirlo.
   despeja la pantalla y deja el motivo visible, en vez de reintentar en silencio sobre el cuadro
   congelado del vídeo anterior.
 
-## Montaje por ADB (hub 2.27)
+## Montaje por ADB (hub 2.27; la consola entra en el 2.28)
 
 El canal de control de las pantallas siempre ha sido el WebSocket de la app. ADB es un canal
 **paralelo y opcional**, para el momento del montaje y para cuando el agente no responde: ve los
@@ -417,12 +418,21 @@ televisores aunque todavía no tengan nada instalado, los monta y los suelta.
 
 `hub/adb.js` es el único sitio que toca el binario. Lo que decide su diseño:
 
-- **Nada de shell.** Cada orden es una lista de argumentos fija pasada a `spawn`
+- **Nada de shell en el PC del hub.** Cada orden es una lista de argumentos fija pasada a `spawn`
   (`['-s', serie, 'install', '-r', '-t', apk]`, `['shell','am','force-stop', PKG]`…). La
   dirección del TV se valida con `^[A-Za-z0-9][A-Za-z0-9._:-]{0,62}$` y se rechaza la que empiece
   por `-`, así que lo que se escribe en el panel no puede convertirse en un comando ni en una
-  opción de adb. No hay ruta alguna que acepte texto libre de órdenes: las acciones son una
-  lista cerrada (`informe`, `soltar`, `arrancar`, `permisos`, `captura`).
+  opción de adb. Las acciones preestablecidas son una lista cerrada (`informe`, `soltar`,
+  `arrancar`, `permisos`, `captura`).
+- **La consola sí acepta texto libre, pero lo ejecuta el TV.** `/api/adb/consola` mete la orden
+  como **un solo** argumento de `adb -s <serie> shell <orden>` (o `exec-out`), de modo que la
+  interpreta el shell del televisor: en este PC no corre nada. Medido en el TCL: `ver` e `ipconfig`
+  contestan `/system/bin/sh: ver: inaccessible or not found` (código 127) y
+  `dumpsys window | grep -E "mCurrentFocus|mFocusedApp"` se pipea dentro del TV. El `-s <serie>` lo
+  pone el hub después de validar la dirección, así que ni una IP ni una comilla cambian de bando.
+  Sus techos —2 000 caracteres, 200 KB de texto, 6 MB de bytes, 2-120 s, una orden por aparato— van
+  en `consola()`; el 409 lo guarda `consolaEnCurso` en `server.js` y cada línea entra en `logs` con
+  su autor, su modo y su código de salida.
 - **El binario no se empaqueta.** Se busca `KIOSKCAST_ADB`, luego `hub/bin`, luego el PATH y, si
   no, se descargan los platform-tools de Google (≈12 MB) y se sacan de ahí solo `adb` y las dos
   DLL de Windows. Misma política que ffmpeg. En Windows se llama a
@@ -433,8 +443,11 @@ televisores aunque todavía no tengan nada instalado, los monta y los suelta.
   lanza ningún proceso adb. `KIOSKCAST_ADB=0` lo deja bloqueado aunque alguien lo active.
 - **Todo es solo-admin.** Las rutas van tras `soloAdmin`, y el mensaje `type:'adb'` se filtra en
   `mensajePara()` igual que el registro: nombra aparatos e IP de la red.
-- **Lo que no hace:** no reinicia el TV, no instala APK de terceros, no abre un terminal remoto y
-  no manda teclado. Es montaje y desbloqueo, no un panel de control del sistema operativo.
+- **Lo que no hace:** no reinicia el TV, no instala APK de terceros y no abre teclado por su
+  cuenta. La consola lanza órdenes sueltas, no un terminal interactivo: `adb shell` sin TTY no
+  levanta bucle de lectura y empaquetar uno (`node-pty`) exigiría un binario nativo para el ABI
+  del Node del instalador, así que lo que pide teclado continuo (`top`, `logcat` en vivo) se
+  resuelve con un `exec-out` cortado por timeout o se queda fuera.
 
 Los trabajos largos (bajar adb, escanear, montar) no bloquean la petición: responden
 `{ ok, enCurso }` enseguida y van contando `{type:'adb', evento:'tarea'|'fin'}` por el WebSocket
